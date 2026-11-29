@@ -422,6 +422,30 @@ enum GaussianChunkCullMath {
         return exp2(lo)
     }
 
+    /// The priority-band counterpart of `densityCap` (issue #1423): solves the near band's cap
+    /// against the whole `grant`, as if it alone must fit it — so it is never thinned by the far
+    /// band's demand — then solves the far band's cap against whatever `grant` the near band's
+    /// actual bounded grant leaves. A uniform cap (plain `densityCap` over the two histograms'
+    /// union) thins every visible chunk by the same factor once demand exceeds the budget; this
+    /// instead protects the near band and lets the far band absorb the whole shortfall.
+    static func densityCap(
+        near: GaussianBudgetDensityHistogram,
+        far: GaussianBudgetDensityHistogram,
+        grant: UInt32
+    ) -> (near: Float, far: Float) {
+        let nearRequested = near.requestedSplats
+        let nearCap = densityCap(histogram: near, grant: grant, fits: nearRequested <= grant)
+        let nearGranted: Float = if nearCap.isInfinite {
+            Float(nearRequested)
+        } else {
+            min(max(boundedGrant(histogram: near, density: nearCap), 0), Float(nearRequested))
+        }
+        let farGrantFloat = Float(grant) - nearGranted
+        let farGrant: UInt32 = farGrantFloat > 0 ? UInt32(farGrantFloat) : 0
+        let farCap = densityCap(histogram: far, grant: farGrant, fits: far.requestedSplats <= farGrant)
+        return (nearCap, farCap)
+    }
+
     /// The density cap applied after the hysteresis: the target when it is at or below the
     /// previous frame's cap (a fall is taken at once; "whole", +inf, stays whole), else the
     /// previous cap raised by at most max(`maxStepFraction` × previous, `minStepFraction` ×

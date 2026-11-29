@@ -175,6 +175,54 @@ final class GaussianPagingPolicyTests: XCTestCase {
         XCTAssertEqual(GaussianPagingPolicy.fillDensityCap(histogram: histogram, room: GaussianPagingPolicy.fillRoom(budget: Int.max, reservedSplats: 0), levels: levels), .infinity, "an unlimited budget")
     }
 
+    // MARK: - Priority-band fill density cap (distance-prioritized paging, issue #1423)
+
+    /// `fillDensityCapByBand` protects the near band's paging demand from the far band's: when
+    /// the near band's own demand already exceeds the room, it gets exactly the cap it would
+    /// get solved alone and the far band is left with none; when the near band fits the room
+    /// alone, it keeps an infinite cap and the far band absorbs the whole remaining demand
+    /// against whatever room is left — strictly less room than the uniform single-histogram
+    /// solve over their union would leave it, since the near band is never asked to share.
+    func testFillDensityCapByBandProtectsTheNearBandFromTheFarBandsDemand() {
+        func chunksHistogram(count: Int, n: UInt32, area: Float) -> GaussianBudgetDensityHistogram {
+            var histogram = GaussianBudgetDensityHistogram()
+            for _ in 0 ..< count {
+                GaussianPagingPolicy.addFillTerm(to: &histogram, splatCount: n, area: area, coarseCounts: (0, 0))
+            }
+            return histogram
+        }
+
+        // The near band alone (500,000 splats demanded) already exceeds the room.
+        let near = chunksHistogram(count: 50, n: 10000, area: 1)
+        let far = chunksHistogram(count: 50, n: 10000, area: 1)
+        let room: Float = 400_000
+        let alone = GaussianPagingPolicy.fillDensityCap(histogram: near, room: room, levels: nil)
+        let (nearCap, farCap) = GaussianPagingPolicy.fillDensityCapByBand(near: near, far: far, room: room, levels: nil)
+        XCTAssertEqual(nearCap, alone, "the near band's cap is exactly what it would get solved alone")
+        XCTAssertEqual(farCap, 0, "nothing is left for the far band")
+
+        // The near band (200,000) fits the room alone; the far band (500,000) absorbs the rest.
+        let smallNear = chunksHistogram(count: 20, n: 10000, area: 1)
+        let (smallNearCap, farCapAfterFit) = GaussianPagingPolicy.fillDensityCapByBand(near: smallNear, far: far, room: room, levels: nil)
+        XCTAssertEqual(smallNearCap, .infinity, "the near band fits the room alone")
+        let union = chunksHistogram(count: 70, n: 10000, area: 1)
+        let uniformCap = GaussianPagingPolicy.fillDensityCap(histogram: union, room: room, levels: nil)
+        XCTAssertLessThan(farCapAfterFit, uniformCap, "banding pushes more of the shortfall onto the far band than the uniform cap would")
+        XCTAssertGreaterThan(farCapAfterFit, 0)
+    }
+
+    func testNearPriorityDistanceAndDistancePrioritizedBudgetKnobs() {
+        XCTAssertEqual(GaussianPagingPolicy.nearPriorityDistanceInEffect, GaussianPagingPolicy.nearPriorityDistance)
+        XCTAssertTrue(GaussianPagingPolicy.distancePrioritizedBudget, "on by default")
+        GaussianPagingPolicy.nearPriorityDistanceOverride = 42
+        XCTAssertEqual(GaussianPagingPolicy.nearPriorityDistanceInEffect, 42)
+        GaussianPagingPolicy.distancePrioritizedBudget = false
+        XCTAssertFalse(GaussianPagingPolicy.distancePrioritizedBudget)
+        GaussianPagingPolicy.resetKnobs()
+        XCTAssertEqual(GaussianPagingPolicy.nearPriorityDistanceInEffect, GaussianPagingPolicy.nearPriorityDistance)
+        XCTAssertTrue(GaussianPagingPolicy.distancePrioritizedBudget)
+    }
+
     func testUniformModeWantsTheScaledCount() {
         let n: UInt32 = 1000
         XCTAssertEqual(GaussianPagingPolicy.wantedRanks(splatCount: n, area: 0.001, densityCap: 0.25, fillDensity: 1, fillScale: 0.5, uniformQuotas: true, disableWorkingSetBudget: false), 500, "the fill scale over the full counts, never the read-back cap: that cap scales the resident ranks the kernel listed and has no fixed point over the full count")

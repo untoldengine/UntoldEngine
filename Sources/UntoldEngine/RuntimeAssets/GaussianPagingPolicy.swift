@@ -61,6 +61,13 @@ public enum GaussianPagingPolicy {
     /// none. The coarse records live outside the pool, in their own buffer charged to the ledger.
     public static let coarseBudgetFraction = 0.2
 
+    /// The default camera distance, in world units, under which a chunk falls in the near
+    /// priority band of the distance-prioritized budget solve (issue #1423): scene-scale
+    /// dependent (see `maxDistances` examples in docs/API/UsingGaussianSystem.md, 5–25 units for
+    /// a small asset), so most scenes should set `nearPriorityDistanceOverride` to a figure that
+    /// matches their own content rather than rely on this default.
+    public static let nearPriorityDistance: Float = 10.0
+
     /// Replaces `coarseBudgetFraction` (tests, the editor); nil restores it.
     public static var coarseBudgetFractionOverride: Double? {
         get { storage.coarseBudgetFractionOverride }
@@ -70,6 +77,26 @@ public enum GaussianPagingPolicy {
     /// The fraction in effect.
     public static var coarseBudgetFractionInEffect: Double {
         coarseBudgetFractionOverride ?? coarseBudgetFraction
+    }
+
+    /// Replaces `nearPriorityDistance`; nil restores it.
+    public static var nearPriorityDistanceOverride: Float? {
+        get { storage.nearPriorityDistanceOverride }
+        set { storage.nearPriorityDistanceOverride = newValue }
+    }
+
+    /// The near-priority distance in effect.
+    public static var nearPriorityDistanceInEffect: Float {
+        nearPriorityDistanceOverride ?? nearPriorityDistance
+    }
+
+    /// Whether the budget solve protects the near band from the far band's demand (issue
+    /// #1423) rather than thinning every visible chunk by one uniform cap. Off restores the
+    /// single-histogram solve exactly as it behaved before distance banding existed, for
+    /// rollback and comparison.
+    public static var distancePrioritizedBudget: Bool {
+        get { storage.distancePrioritizedBudget }
+        set { storage.distancePrioritizedBudget = newValue }
     }
 
     /// Replaces the residency budget (25 % of the geometry budget) with an exact figure.
@@ -464,6 +491,31 @@ public enum GaussianPagingPolicy {
         }
     }
 
+    /// The priority-band counterpart of `fillDensityCap` (issue #1423): solves the near band's
+    /// cap against the whole `room`, as if it alone must fit it, then solves the far band's cap
+    /// against whatever `room` the near band's actual grant leaves — so a paging shortfall is
+    /// absorbed by the far band first, protecting the near band's resident detail. Reuses
+    /// `fillDensityCap` for each band rather than duplicating its bisection.
+    public static func fillDensityCapByBand(
+        near: GaussianBudgetDensityHistogram,
+        far: GaussianBudgetDensityHistogram,
+        room: Float,
+        levels: (densityFloor: Float, tierShifts: (Int, Int))? = nil
+    ) -> (near: Float, far: Float) {
+        let nearCap = fillDensityCap(histogram: near, room: room, levels: levels)
+        let nearRequested = near.requestedSplats
+        let nearGranted: Float = if nearCap.isInfinite {
+            Float(nearRequested)
+        } else if let levels {
+            GaussianChunkCullMath.boundedRequest(histogram: near, density: nearCap, densityFloor: levels.densityFloor, tierShifts: levels.tierShifts)
+        } else {
+            GaussianChunkCullMath.boundedGrant(histogram: near, density: nearCap)
+        }
+        let farRoom = max(0, room - min(max(nearGranted, 0), Float(nearRequested)))
+        let farCap = fillDensityCap(histogram: far, room: farRoom, levels: levels)
+        return (nearCap, farCap)
+    }
+
     /// The uniform rule's counterpart of `fillDensity`: the scale at which the demanded chunks
     /// together would consume the room, `min(1, room / Σ n)`; 1 when nothing is demanded.
     public static func fillScale(budget: Int, reservedSplats: Int, demandedSplats: Int) -> Float {
@@ -777,12 +829,16 @@ public enum GaussianPagingPolicy {
         private var _warmTimeoutTicks: UInt32 = 90
         private var _pressureTicks: UInt32 = 600
         private var _coarseBudgetFractionOverride: Double?
+        private var _nearPriorityDistanceOverride: Float?
+        private var _distancePrioritizedBudget = true
 
         func reset() {
             lock.lock()
             defer { lock.unlock() }
             _residencyBudgetBytesOverride = nil
             _pagingThresholdBytesOverride = nil
+            _nearPriorityDistanceOverride = nil
+            _distancePrioritizedBudget = true
             _minPoolSlots = 64
             _holdOffTicks = 30
             _surplusTicks = 45
@@ -811,6 +867,16 @@ public enum GaussianPagingPolicy {
         var residencyBudgetBytesOverride: Int? {
             get { lock.lock(); defer { lock.unlock() }; return _residencyBudgetBytesOverride }
             set { lock.lock(); _residencyBudgetBytesOverride = newValue; lock.unlock() }
+        }
+
+        var nearPriorityDistanceOverride: Float? {
+            get { lock.lock(); defer { lock.unlock() }; return _nearPriorityDistanceOverride }
+            set { lock.lock(); _nearPriorityDistanceOverride = newValue; lock.unlock() }
+        }
+
+        var distancePrioritizedBudget: Bool {
+            get { lock.lock(); defer { lock.unlock() }; return _distancePrioritizedBudget }
+            set { lock.lock(); _distancePrioritizedBudget = newValue; lock.unlock() }
         }
 
         var pagingThresholdBytesOverride: Int? {
