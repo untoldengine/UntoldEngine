@@ -134,7 +134,16 @@ public extension InputSystem {
         }
 
         private func shouldHandleKey(_: NSEvent) -> Bool {
-            !isTextInputFocused
+            if isTextInputFocused { return false }
+            // `isTextInputFocused` depends on `NSText.didBeginEditingNotification`, the
+            // classic AppKit field-editor notification -- a SwiftUI `TextField` can take
+            // real keyboard focus (click, cursor appears) without reliably posting it, so
+            // this falls back to asking the key window directly what's actually focused
+            // right now, rather than trusting a notification that may never have fired.
+            if let responder = NSApp.keyWindow?.firstResponder, responder is NSText {
+                return false
+            }
+            return true
         }
 
         private var hKeyCode: UInt16 {
