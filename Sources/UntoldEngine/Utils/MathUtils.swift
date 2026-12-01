@@ -258,6 +258,24 @@ public func matrix_float4x4_from_double4x4(_ m: simd_double4x4) -> matrix_float4
     )
 }
 
+/// Converts a standard (forward-Z, near→0 far→1) right-hand perspective matrix — e.g. one
+/// ARKit hands back from `ARCamera.projectionMatrix(for:viewportSize:zNear:zFar:)` — into this
+/// engine's reverse-Z convention (near→1 far→0), for use where `renderInfo.reverseZEnabled` is
+/// true (every depth compare, HZB occlusion test, and shadow depth in the renderer assumes it).
+/// Only the Z-mapping terms change (see `matrixPerspectiveRightHand` vs
+/// `matrixPerspectiveRightHandReverseZ`, which differ solely in these two entries); the X/Y
+/// terms — including any principal-point offset a real camera's matrix carries that an
+/// idealized symmetric FOV does not — are passed through untouched.
+public func matrixPerspectiveReverseZ(
+    fromForwardZ projection: matrix_float4x4, nearZ: Float, farZ: Float
+) -> matrix_float4x4 {
+    var m = projection
+    let zs = nearZ / (farZ - nearZ)
+    m.columns.2.z = zs
+    m.columns.3.z = zs * farZ
+    return m
+}
+
 public func matrixPerspectiveRightHand(
     fovyRadians fovy: Float, aspectRatio: Float, nearZ: Float, farZ: Float
 ) -> matrix_float4x4 {

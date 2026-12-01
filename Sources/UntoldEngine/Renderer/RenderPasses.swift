@@ -630,6 +630,25 @@ public enum RenderPasses {
                 refuseTileLightStage(state, reason: "the stage's imageblock needs \(tileMemoryNeeded) bytes in a 16×16 tile, the GPU's tile memory holds \(renderInfo.device.maxThreadgroupMemoryLength)")
                 return nil
             }
+            // Left at 0×0 (auto), Metal sometimes picks a tile whose thread count
+            // (dispatchThreadsPerTile covers it one thread per pixel) exceeds this very
+            // pipeline's own maxTotalThreadsPerThreadgroup -- seen under ARKit camera
+            // capture, where the GPU's tile budget is squeezed by the capture pipeline.
+            // Request the largest square tile that fits both the memory budget above and
+            // the pipeline's thread budget, so the dispatch below can never overrun it.
+            var tileSide = 16
+            while tileSide * 2 * (tileSide * 2) <= state.maxTotalThreadsPerThreadgroup,
+                  bytesPerSample * max(1, renderInfo.opaqueSampleCount) * (tileSide * 2) * (tileSide * 2)
+                  <= renderInfo.device.maxThreadgroupMemoryLength
+            {
+                tileSide *= 2
+            }
+            guard tileSide * tileSide <= state.maxTotalThreadsPerThreadgroup else {
+                refuseTileLightStage(state, reason: "the smallest 16×16 tile needs \(tileSide * tileSide) threads, the pipeline's budget is \(state.maxTotalThreadsPerThreadgroup)")
+                return nil
+            }
+            descriptor.tileWidth = tileSide
+            descriptor.tileHeight = tileSide
             descriptor.imageblockSampleLength = state.imageblockSampleLength
             return state
         #endif
@@ -5276,8 +5295,29 @@ public enum RenderPasses {
             renderPassDescriptor.colorAttachments[0].storeAction = MTLStoreAction.store
             renderPassDescriptor.depthAttachment.loadAction = MTLLoadAction.load
             renderPassDescriptor.depthAttachment.storeAction = MTLStoreAction.store
-            renderPassDescriptor.tileWidth = 32
-            renderPassDescriptor.tileHeight = 32
+
+            // A fixed 32x32 tile dispatches 1024 threads (dispatchThreadsPerTile below covers
+            // the tile one thread per pixel); on a GPU whose tile budget for this pipeline is
+            // squeezed below that (seen under ARKit camera capture — see the identical fix for
+            // the light-tile stage above), that overruns initializePipelineState's own
+            // maxTotalThreadsPerThreadgroup, which hangs or kills the app with no Metal
+            // validation message to explain why. Pick the largest square tile, up to 32x32,
+            // that fits both this pipeline's thread budget and its imageblock's memory budget.
+            let gaussianBytesPerSample = (initializePipelineState.imageblockSampleLength + 15) / 16 * 16
+            var gaussianTileSide = 16
+            while gaussianTileSide < 32,
+                  gaussianTileSide * 2 * (gaussianTileSide * 2) <= initializePipelineState.maxTotalThreadsPerThreadgroup,
+                  gaussianBytesPerSample * (gaussianTileSide * 2) * (gaussianTileSide * 2)
+                  <= renderInfo.device.maxThreadgroupMemoryLength
+            {
+                gaussianTileSide *= 2
+            }
+            guard gaussianTileSide * gaussianTileSide <= initializePipelineState.maxTotalThreadsPerThreadgroup else {
+                handleError(.pipelineStateNulled, "Gaussian TBDR initialize pipeline's thread budget (\(initializePipelineState.maxTotalThreadsPerThreadgroup)) is too small even for a 16x16 tile")
+                return
+            }
+            renderPassDescriptor.tileWidth = gaussianTileSide
+            renderPassDescriptor.tileHeight = gaussianTileSide
             renderPassDescriptor.imageblockSampleLength = initializePipelineState.imageblockSampleLength
 
             // Snapshot the opaque depth before the pass so splats can be occluded by it.
@@ -5319,7 +5359,7 @@ public enum RenderPasses {
 
             renderEncoder.pushDebugGroup("Initialize")
             renderEncoder.setRenderPipelineState(initializePipelineState)
-            renderEncoder.dispatchThreadsPerTile(MTLSize(width: 32, height: 32, depth: 1))
+            renderEncoder.dispatchThreadsPerTile(MTLSize(width: renderEncoder.tileWidth, height: renderEncoder.tileHeight, depth: 1))
             profileTotals.dispatchCount += 1
             renderEncoder.popDebugGroup()
 

@@ -951,7 +951,10 @@ public class UntoldRenderer: NSObject, MTKViewDelegate {
         renderInfo.reverseZEnabled = true
         renderInfo.colorPixelFormat = view.colorPixelFormat
         renderInfo.depthPixelFormat = view.depthStencilPixelFormat
-        renderInfo.viewPort = simd_float2(Float(view.bounds.size.width), Float(view.bounds.size.height))
+        // Pixels, not points — matches the non-AR create(device:view:) above; drawRectResized
+        // corrects this on the first resize callback regardless, but starting from the same
+        // units as the working path avoids a transient wrong-aspect first frame.
+        renderInfo.viewPort = simd_float2(Float(view.drawableSize.width), Float(view.drawableSize.height))
 
         renderInfo.fence = renderInfo.device.makeFence()
         renderInfo.bufferAllocator = MTKMeshBufferAllocator(device: renderInfo.device)
