@@ -135,7 +135,17 @@
 
             currentARCamera = currentFrame.camera.viewMatrix(for: .landscapeRight)
             let vpSize = CGSize(width: CGFloat(renderInfo.viewPort.x), height: CGFloat(renderInfo.viewPort.y))
-            currentARProjection = currentFrame.camera.projectionMatrix(for: .landscapeRight, viewportSize: vpSize, zNear: 0.001, zFar: 1000)
+            let arZNear: CGFloat = 0.001
+            let arZFar: CGFloat = 1000
+            let forwardZProjection = currentFrame.camera.projectionMatrix(for: .landscapeRight, viewportSize: vpSize, zNear: arZNear, zFar: arZFar)
+            // Every depth compare, HZB occlusion test, and shadow depth downstream assumes
+            // reverseZEnabled's near->1/far->0 mapping (see matrixPerspectiveRightHandReverseZ);
+            // ARKit's matrix is the standard near->0/far->1 one, so it must be converted here —
+            // there is no other camera path in the engine that hands reverseZEnabled a
+            // non-reversed projection.
+            currentARProjection = renderInfo.reverseZEnabled
+                ? matrixPerspectiveReverseZ(fromForwardZ: forwardZProjection, nearZ: Float(arZNear), farZ: Float(arZFar))
+                : forwardZProjection
 
             EngineProfiler.shared.beginScope(.renderPrep)
             updateARStates(currentFrame: currentFrame)
@@ -220,7 +230,8 @@
             capturedImagePipelineStateDescriptor.vertexFunction = capturedImageVertexFunction
             capturedImagePipelineStateDescriptor.fragmentFunction = capturedImageFragmentFunction
             capturedImagePipelineStateDescriptor.vertexDescriptor = imagePlaneVertexDescriptor
-            capturedImagePipelineStateDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm_srgb
+            capturedImagePipelineStateDescriptor.colorAttachments[0].pixelFormat =
+                textureResources.environmentColorMap?.pixelFormat ?? .bgra8Unorm_srgb
             capturedImagePipelineStateDescriptor.depthAttachmentPixelFormat = .depth32Float
             // capturedImagePipelineStateDescriptor.stencilAttachmentPixelFormat = .depth32Float_stencil8
 

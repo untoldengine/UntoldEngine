@@ -166,7 +166,13 @@ final class TileLightStageTests: BaseRenderSetup {
         setRendering(.tileLightStage(.enabled))
         drawFrame()
         XCTAssertTrue(renderInfo.tileLightStageUsed)
-        XCTAssertEqual(renderInfo.offscreenRenderPassDescriptor.tileWidth, 0, "the tile size is left to Metal")
+        // No longer left at 0 for Metal to auto-pick: Metal can choose a tile whose thread
+        // count overruns the pipeline's own maxTotalThreadsPerThreadgroup (seen on device
+        // under ARKit camera capture, where the GPU's tile budget is squeezed below what it
+        // picks by default) — tileLightStage now requests an explicit square tile sized to
+        // fit both the memory and thread budgets, at least the 16x16 floor.
+        XCTAssertEqual(renderInfo.offscreenRenderPassDescriptor.tileWidth, renderInfo.offscreenRenderPassDescriptor.tileHeight, "the stage requests a square tile")
+        XCTAssertGreaterThanOrEqual(renderInfo.offscreenRenderPassDescriptor.tileWidth, 16, "never below the smallest tile the memory check already assumed")
         XCTAssertGreaterThan(renderInfo.offscreenRenderPassDescriptor.imageblockSampleLength, 0, "the stage tells the pass its imageblock")
     }
 }

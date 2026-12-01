@@ -175,6 +175,27 @@ func UpdateXRRenderingSystem(commandBuffer: MTLCommandBuffer, passDescriptor: MT
 
     commandBuffer.label = "XR Rendering Command Buffer"
 
+    // The AR path renders its single eye through this callback with no eye loop around it (see
+    // the HZB build below), so it never goes through executeXRSystemPass's once-before-the-eyes
+    // render prep — without this, visibleEntityIds is never snapshotted from this frame's cull
+    // (every mesh pass filters by it, so nothing draws, not just Gaussian splats), and frustum
+    // culling, the Gaussian cull/preprocess, and the radix sort that feeds
+    // GaussianSharedWorkingSet never run (gaussianExecution's first guard then silently skips
+    // the pass forever, with no error). Mirrors executeXRSystemPass's once-before-the-eyes
+    // block exactly; the stereo XR path already ran that once, so it must not run again here.
+    if renderInfo.immersionStyle == .ar {
+        renderInfo.currentInFlightFrameSlot = acquireUniformFrameSlot()
+        let loading = AssetLoadingGate.shared.isLoadingAny
+        if !loading {
+            visibleEntityIds = tripleVisibleEntities.snapshotForRead(frame: cullFrameIndex)
+            SceneRootTransform.shared.updateIfNeeded()
+            performFrustumCulling(commandBuffer: commandBuffer)
+            executeGaussianFrustumCulling(commandBuffer)
+            executeGaussianPreprocess(commandBuffer)
+            executeRadixSort(commandBuffer)
+        }
+    }
+
     do {
         // This eye's sub-pixel jitter (temporal anti-aliasing), before anything reads the projection.
         TemporalAntiAliasing.shared.applyJitter()

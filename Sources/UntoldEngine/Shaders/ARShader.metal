@@ -64,9 +64,18 @@ fragment float4 capturedImageFragmentShader(ImageColorInOut in [[stage_in]],
     // Sample Y and CbCr textures to get the YCbCr color at the given texture coordinate
     float4 ycbcr = float4(capturedImageTextureY.sample(colorSampler, in.texCoord).r,
                           capturedImageTextureCbCr.sample(colorSampler, in.texCoord).rg, 1.0);
-    
-    // Return converted RGB color
-    return ycbcrToRGBTransform * ycbcr;
+
+    float4 rgb = ycbcrToRGBTransform * ycbcr;
+
+    // The camera feed is gamma (display-referred); this pass's target holds linear scene
+    // radiance (see fragmentEnvironmentShader, which writes HDR values straight through to
+    // the same attachment). Decode sRGB gamma to linear so the two sources agree, or the
+    // tonemap/exposure pipeline downstream reads the camera image as far brighter than it is.
+    float3 linearColor = select(rgb.rgb / 12.92f,
+                                 powr((rgb.rgb + 0.055f) / 1.055f, 2.4f),
+                                 rgb.rgb > 0.04045f);
+
+    return float4(linearColor, rgb.a);
 }
 
 
