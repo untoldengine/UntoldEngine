@@ -145,6 +145,12 @@ For a full worked build (package layout, install/uninstall, a complete
 procedural draw), follow
 [Creating a Rendering Extension Plugin](CreatingRenderingExtensionPlugin.md).
 
+For a real, in-repo example of this model, see `GizmoRenderExtension`
+(`Sources/UntoldEngine/Renderer/GizmoRenderPass.swift`) — it owns a dedicated
+unlit pipeline (`.gizmo`) and its own, every-frame-cleared render target so the
+transform gizmo is never occluded by scene geometry, and clears that target
+itself whenever no gizmo is active instead of leaving stale pixels on screen.
+
 ## One boundary that applies to both models
 
 Neither path can **sample the engine's already-composited frame as a texture

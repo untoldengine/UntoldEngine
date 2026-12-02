@@ -1131,6 +1131,17 @@ private final class RuntimeGlobalsStore: @unchecked Sendable {
     private var hdrDirectoryURLValue: URL?
     private var assetBasePathValue: URL?
     private var activeEntityValue: EntityID = .invalid
+    private var gizmoActiveValue: Bool = false
+    private var activeHitGizmoEntityValue: EntityID = .invalid
+    private var parentEntityIdGizmoValue: EntityID = .invalid
+    private var directionHandleEntityIdValue: EntityID = .invalid
+    private var gizmoDesiredScreenSizeValue: Float = 96.0
+    private var gizmoTargetsValue: [EntityID] = []
+    private var gizmoTransformSpaceValue: TransformSpace = .world
+    private var gizmoHoverModeValue: TransformManipulationMode = .none
+    private var gizmoHoverAxisValue: TransformAxis = .none
+    private var gizmoSnapProviderValue: GizmoSnapProvider?
+    private var gizmoHandleOverrideProviderValue: GizmoHandleOverrideProvider?
     private var enableEngineMetricsValue: Bool = false
     private var bypassPostProcessingValue: Bool = false
     private var xrFoveatedRenderingEnabledValue: Bool = true
@@ -1612,6 +1623,160 @@ private final class RuntimeGlobalsStore: @unchecked Sendable {
         }
     }
 
+    var gizmoActive: Bool {
+        get {
+            lock.lock()
+            let value = gizmoActiveValue
+            lock.unlock()
+            return value
+        }
+        set {
+            lock.lock()
+            gizmoActiveValue = newValue
+            lock.unlock()
+        }
+    }
+
+    var activeHitGizmoEntity: EntityID {
+        get {
+            lock.lock()
+            let value = activeHitGizmoEntityValue
+            lock.unlock()
+            return value
+        }
+        set {
+            lock.lock()
+            activeHitGizmoEntityValue = newValue
+            lock.unlock()
+        }
+    }
+
+    var parentEntityIdGizmo: EntityID {
+        get {
+            lock.lock()
+            let value = parentEntityIdGizmoValue
+            lock.unlock()
+            return value
+        }
+        set {
+            lock.lock()
+            parentEntityIdGizmoValue = newValue
+            lock.unlock()
+        }
+    }
+
+    var directionHandleEntityId: EntityID {
+        get {
+            lock.lock()
+            let value = directionHandleEntityIdValue
+            lock.unlock()
+            return value
+        }
+        set {
+            lock.lock()
+            directionHandleEntityIdValue = newValue
+            lock.unlock()
+        }
+    }
+
+    var gizmoDesiredScreenSize: Float {
+        get {
+            lock.lock()
+            let value = gizmoDesiredScreenSizeValue
+            lock.unlock()
+            return value
+        }
+        set {
+            lock.lock()
+            gizmoDesiredScreenSizeValue = newValue
+            lock.unlock()
+        }
+    }
+
+    var gizmoTargets: [EntityID] {
+        get {
+            lock.lock()
+            let value = gizmoTargetsValue
+            lock.unlock()
+            return value
+        }
+        set {
+            lock.lock()
+            gizmoTargetsValue = newValue
+            lock.unlock()
+        }
+    }
+
+    var gizmoTransformSpace: TransformSpace {
+        get {
+            lock.lock()
+            let value = gizmoTransformSpaceValue
+            lock.unlock()
+            return value
+        }
+        set {
+            lock.lock()
+            gizmoTransformSpaceValue = newValue
+            lock.unlock()
+        }
+    }
+
+    var gizmoHoverMode: TransformManipulationMode {
+        get {
+            lock.lock()
+            let value = gizmoHoverModeValue
+            lock.unlock()
+            return value
+        }
+        set {
+            lock.lock()
+            gizmoHoverModeValue = newValue
+            lock.unlock()
+        }
+    }
+
+    var gizmoHoverAxis: TransformAxis {
+        get {
+            lock.lock()
+            let value = gizmoHoverAxisValue
+            lock.unlock()
+            return value
+        }
+        set {
+            lock.lock()
+            gizmoHoverAxisValue = newValue
+            lock.unlock()
+        }
+    }
+
+    var gizmoSnapProvider: GizmoSnapProvider? {
+        get {
+            lock.lock()
+            let value = gizmoSnapProviderValue
+            lock.unlock()
+            return value
+        }
+        set {
+            lock.lock()
+            gizmoSnapProviderValue = newValue
+            lock.unlock()
+        }
+    }
+
+    var gizmoHandleOverrideProvider: GizmoHandleOverrideProvider? {
+        get {
+            lock.lock()
+            let value = gizmoHandleOverrideProviderValue
+            lock.unlock()
+            return value
+        }
+        set {
+            lock.lock()
+            gizmoHandleOverrideProviderValue = newValue
+            lock.unlock()
+        }
+    }
+
     var enableEngineMetrics: Bool {
         get {
             lock.lock()
@@ -2022,6 +2187,91 @@ public enum TransformManipulationMode {
 
 public enum TransformAxis {
     case x, y, z, none
+}
+
+/// The axes a gizmo drag resolves along: the world's, or the target entity's own.
+public enum TransformSpace: CaseIterable {
+    case world
+    case local
+}
+
+/// Gizmo session state. Mirrors `activeEntity`'s thread-safe global pattern.
+public var gizmoActive: Bool {
+    get { RuntimeGlobalsStore.shared.gizmoActive }
+    set { RuntimeGlobalsStore.shared.gizmoActive = newValue }
+}
+
+public var activeHitGizmoEntity: EntityID {
+    get { RuntimeGlobalsStore.shared.activeHitGizmoEntity }
+    set { RuntimeGlobalsStore.shared.activeHitGizmoEntity = newValue }
+}
+
+public var parentEntityIdGizmo: EntityID {
+    get { RuntimeGlobalsStore.shared.parentEntityIdGizmo }
+    set { RuntimeGlobalsStore.shared.parentEntityIdGizmo = newValue }
+}
+
+public var directionHandleEntityId: EntityID {
+    get { RuntimeGlobalsStore.shared.directionHandleEntityId }
+    set { RuntimeGlobalsStore.shared.directionHandleEntityId = newValue }
+}
+
+public var gizmoDesiredScreenSize: Float {
+    get { RuntimeGlobalsStore.shared.gizmoDesiredScreenSize }
+    set { RuntimeGlobalsStore.shared.gizmoDesiredScreenSize = newValue }
+}
+
+/// Entities the active gizmo is manipulating (more than one when multiple entities are selected).
+public var gizmoTargets: [EntityID] {
+    get { RuntimeGlobalsStore.shared.gizmoTargets }
+    set { RuntimeGlobalsStore.shared.gizmoTargets = newValue }
+}
+
+/// Local vs. world axis resolution for the active gizmo drag. Host apps that offer a
+/// space toggle (as the Editor does) should keep this in sync with their own UI state.
+public var gizmoTransformSpace: TransformSpace {
+    get { RuntimeGlobalsStore.shared.gizmoTransformSpace }
+    set { RuntimeGlobalsStore.shared.gizmoTransformSpace = newValue }
+}
+
+/// Mode/axis the pointer is currently hovering or dragging, written by `processGizmoAction`.
+/// Host apps observe these to drive hover/drag highlighting instead of the gizmo system
+/// reaching into app-specific UI state.
+public var gizmoHoverMode: TransformManipulationMode {
+    get { RuntimeGlobalsStore.shared.gizmoHoverMode }
+    set { RuntimeGlobalsStore.shared.gizmoHoverMode = newValue }
+}
+
+public var gizmoHoverAxis: TransformAxis {
+    get { RuntimeGlobalsStore.shared.gizmoHoverAxis }
+    set { RuntimeGlobalsStore.shared.gizmoHoverAxis = newValue }
+}
+
+/// Lets a host app define its own snapping policy (e.g. grid/angle snapping driven by
+/// user-facing settings). Return `nil` for a mode to mean "no snapping" for that mode.
+/// Leaving `gizmoSnapProvider` unset means the gizmo never snaps.
+public protocol GizmoSnapProvider {
+    func snapStep(for mode: TransformManipulationMode) -> Float?
+}
+
+public var gizmoSnapProvider: GizmoSnapProvider? {
+    get { RuntimeGlobalsStore.shared.gizmoSnapProvider }
+    set { RuntimeGlobalsStore.shared.gizmoSnapProvider = newValue }
+}
+
+/// Lets a host app redirect a gizmo drag to something other than the target entity's own
+/// transform (e.g. dragging a scripted entity's exposed control point). When the provider
+/// (or its returned position) is `nil`, the gizmo falls through to the plain transform-drag
+/// path.
+public protocol GizmoHandleOverrideProvider {
+    func activeOverrideWorldPosition() -> simd_float3?
+    @discardableResult
+    func moveOverride(toWorld position: simd_float3) -> Bool
+}
+
+public var gizmoHandleOverrideProvider: GizmoHandleOverrideProvider? {
+    get { RuntimeGlobalsStore.shared.gizmoHandleOverrideProvider }
+    set { RuntimeGlobalsStore.shared.gizmoHandleOverrideProvider = newValue }
 }
 
 /// mtk view color
