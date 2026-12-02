@@ -826,6 +826,22 @@ public class GizmoComponent: Component {
     public required init() {}
 }
 
+public class GizmoHandleComponent: Component {
+    public var mode: TransformManipulationMode = .none
+    public var axis: TransformAxis = .none
+
+    public required init() {}
+}
+
+public class GizmoHitProxyComponent: Component {
+    public required init() {}
+}
+
+/// Marks the dot at the gizmo's centre, which is drawn and never picked.
+public class GizmoCenterComponent: Component {
+    public required init() {}
+}
+
 // MARK: - Asset Instance Components
 
 /// Attached to the root entity of an imported USDZ asset instance.

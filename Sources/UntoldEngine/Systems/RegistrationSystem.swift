@@ -237,6 +237,18 @@ private func registerComponentCleanupHandlers() {
         removeEntityGizmo(entityId: entityId)
     }
 
+    ComponentRegistry.register(componentType: GizmoHandleComponent.self, handlerId: "gizmoHandle", priority: 30) { entityId in
+        removeEntityGizmoHandle(entityId: entityId)
+    }
+
+    ComponentRegistry.register(componentType: GizmoHitProxyComponent.self, handlerId: "gizmoHitProxy", priority: 30) { entityId in
+        removeEntityGizmoHitProxy(entityId: entityId)
+    }
+
+    ComponentRegistry.register(componentType: GizmoCenterComponent.self, handlerId: "gizmoCenter", priority: 30) { entityId in
+        removeEntityGizmoCenter(entityId: entityId)
+    }
+
     ComponentRegistry.register(componentType: PickInteractionComponent.self, handlerId: "pickInteraction", priority: 30) { entityId in
         removeEntityPickInteraction(entityId: entityId)
     }
@@ -6274,6 +6286,24 @@ func removeTileComponent(entityId: EntityID) {
 func removeEntityGizmo(entityId: EntityID) {
     if scene.get(component: GizmoComponent.self, for: entityId) != nil {
         scene.remove(component: GizmoComponent.self, from: entityId)
+    }
+}
+
+func removeEntityGizmoHandle(entityId: EntityID) {
+    if scene.get(component: GizmoHandleComponent.self, for: entityId) != nil {
+        scene.remove(component: GizmoHandleComponent.self, from: entityId)
+    }
+}
+
+func removeEntityGizmoHitProxy(entityId: EntityID) {
+    if scene.get(component: GizmoHitProxyComponent.self, for: entityId) != nil {
+        scene.remove(component: GizmoHitProxyComponent.self, from: entityId)
+    }
+}
+
+func removeEntityGizmoCenter(entityId: EntityID) {
+    if scene.get(component: GizmoCenterComponent.self, for: entityId) != nil {
+        scene.remove(component: GizmoCenterComponent.self, from: entityId)
     }
 }
 

@@ -59,6 +59,13 @@
             }
 
             self.renderer = renderer
+
+            // Extensions that create pipelines must be registered after the
+            // renderer has initialized Metal and loaded the engine shader
+            // library (matches the Untold Editor's own call-site timing for
+            // its render extensions).
+            registerGizmoRenderExtension()
+
             gameScene = GameScene()
 
             renderer.setupCallbacks(
@@ -94,6 +101,9 @@
                     Text("Interaction / Gameplay")
                         .font(.headline)
                     Text("WASD moves the player")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("Space toggles edit mode: click an object to select it, drag its gizmo to move it")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
