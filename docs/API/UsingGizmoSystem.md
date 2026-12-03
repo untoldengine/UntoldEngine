@@ -92,6 +92,8 @@ endGizmoDrag()
 
 `queueGizmoDragUpdate`/`applyPendingGizmoDragUpdate` exist so a high-frequency input callback (mouse move, touch move) doesn't have to directly mutate transforms off the simulation's update cadence — queue the latest ray, and let the engine apply it once per frame.
 
+This same ray-based lifecycle drives `.rotate` too: each ray is intersected with the rotation ring's plane, and the angle swept since `beginGizmoDrag` turns the entity about that handle's axis. You don't need a different calling convention for rotate handles — the same `beginGizmoDrag`/`queueGizmoDragUpdate`/`applyPendingGizmoDragUpdate`/`endGizmoDrag` sequence works for translate, rotate, and scale alike.
+
 If more than one entity is selected, populate `gizmoTargets` with all of them before calling `beginGizmoDrag`; the gizmo then moves/rotates/scales every target together, anchored at their combined bounds. With a single selection, just set `activeEntity` as shown above.
 
 **Call `applyPendingGizmoDragUpdate()` from your input-polling callback, not your gameplay-update callback.** If your app has a `setupCallbacks(gameUpdate:handleInput:)`-style split (as the demos do), be aware that the engine only invokes `gameUpdate` while `gameMode == true` — it is skipped entirely while paused/editing. `handleInput`, by contrast, runs every frame regardless of `gameMode`. Since a gizmo is typically only active while `gameMode == false` (see below), putting `applyPendingGizmoDragUpdate()` inside `gameUpdate` means it silently never runs during a drag. Call it from `handleInput` (or wherever your per-frame polling happens unconditionally) instead.

@@ -75,9 +75,19 @@ private struct GizmoDragState {
     /// the entity.
     let usesHandleOverride: Bool
     var appliedAxisAmount: Float = 0.0
+    /// For `.rotate`: where the ray met the rotation plane when the drag began,
+    /// as a direction from the gizmo's center. Angles are measured from this.
+    var rotationStartDirection: simd_float3?
+    /// For `.rotate`: the raw (unsnapped) turn applied so far, so each frame
+    /// only feeds its own increment into the snapping accumulator.
+    var appliedRotationDegrees: Float = 0.0
 
     var isAxisDriven: Bool {
         mode == .translate || mode == .scale
+    }
+
+    var isRotationDriven: Bool {
+        mode == .rotate
     }
 }
 
@@ -209,9 +219,33 @@ public func beginGizmoDrag(ray: GizmoDragRay) {
     }
 
     let axisDirection = gizmoAxisDirection(for: handleComponent.axis, entityId: activeEntity, space: gizmoTransformSpace)
+    let normalizedRayDirection = normalizeOrNil(ray.direction) ?? ray.direction
+
     if handleComponent.mode == .rotate {
         beginGizmoRotationDrag()
+        guard let referenceDirection = gizmoRotationPlaneDirection(
+            axis: axisDirection,
+            planePoint: gizmoRootWorldPosition(),
+            rayOrigin: ray.origin,
+            rayDirection: normalizedRayDirection
+        ) else {
+            gizmoDragState = nil
+            return
+        }
+
+        gizmoDragState = GizmoDragState(
+            mode: .rotate,
+            axis: handleComponent.axis,
+            axisWorldDirection: axisDirection,
+            startAxisParameter: 0,
+            targets: gizmoTransformTargets().map(GizmoTargetStart.init(entityId:)),
+            startGizmoWorldPosition: gizmoRootWorldPosition(),
+            usesHandleOverride: false,
+            rotationStartDirection: referenceDirection
+        )
+        return
     }
+
     guard handleComponent.mode == .translate || handleComponent.mode == .scale,
           simd_length_squared(axisDirection) > 0.0001
     else {
@@ -219,7 +253,6 @@ public func beginGizmoDrag(ray: GizmoDragRay) {
         return
     }
 
-    let normalizedRayDirection = normalizeOrNil(ray.direction) ?? ray.direction
     guard let startParameter = closestParameterOnAxis(
         axisPoint: gizmoRootWorldPosition(),
         axisDirection: axisDirection,
@@ -242,13 +275,46 @@ public func beginGizmoDrag(ray: GizmoDragRay) {
 }
 
 func updateGizmoDrag(ray: GizmoDragRay) {
-    guard var state = gizmoDragState,
-          state.isAxisDriven
-    else {
+    guard var state = gizmoDragState else {
         return
     }
 
     let normalizedRayDirection = normalizeOrNil(ray.direction) ?? ray.direction
+
+    if state.isRotationDriven {
+        guard let startDirection = state.rotationStartDirection,
+              let currentDirection = gizmoRotationPlaneDirection(
+                  axis: state.axisWorldDirection,
+                  planePoint: state.startGizmoWorldPosition,
+                  rayOrigin: ray.origin,
+                  rayDirection: normalizedRayDirection
+              )
+        else {
+            return
+        }
+
+        // The ray reports the total turn since the drag began; only this
+        // frame's slice of it feeds the snapping accumulator.
+        let totalDegrees = signedAngleDegrees(from: startDirection, to: currentDirection, axis: state.axisWorldDirection)
+        let incrementalDegrees = totalDegrees - state.appliedRotationDegrees
+        guard incrementalDegrees.isFinite else {
+            return
+        }
+
+        let snappedDelta = snappedGizmoRotationDelta(degrees: incrementalDegrees)
+        if snappedDelta != 0 {
+            applyGizmoRotation(axis: state.axisWorldDirection, degrees: snappedDelta)
+        }
+
+        state.appliedRotationDegrees = totalDegrees
+        gizmoDragState = state
+        return
+    }
+
+    guard state.isAxisDriven else {
+        return
+    }
+
     guard let currentParameter = closestParameterOnAxis(
         axisPoint: state.startGizmoWorldPosition,
         axisDirection: state.axisWorldDirection,
@@ -535,6 +601,46 @@ private func closestParameterOnAxis(
 
     let parameter = (axisRayDot * rayPointDot - axisPointDot) / denominator
     return parameter.isFinite ? parameter : nil
+}
+
+/// Where a ray meets the plane through `planePoint` perpendicular to `axis`,
+/// as a unit direction from `planePoint` — the point on a rotation ring a
+/// drag ray is pointing at.
+private func gizmoRotationPlaneDirection(
+    axis: simd_float3,
+    planePoint: simd_float3,
+    rayOrigin: simd_float3,
+    rayDirection: simd_float3
+) -> simd_float3? {
+    guard let normal = normalizeOrNil(axis), let direction = normalizeOrNil(rayDirection) else {
+        return nil
+    }
+
+    let denominator = simd_dot(normal, direction)
+    guard abs(denominator) > 0.0001 else {
+        return nil
+    }
+
+    let distance = simd_dot(normal, planePoint - rayOrigin) / denominator
+    guard distance.isFinite else {
+        return nil
+    }
+
+    let intersection = rayOrigin + direction * distance
+    return normalizeOrNil(intersection - planePoint)
+}
+
+/// The signed turn in degrees from `from` to `to`, both already in the plane
+/// perpendicular to `axis`: positive turns right-handed about `axis`.
+private func signedAngleDegrees(from: simd_float3, to: simd_float3, axis: simd_float3) -> Float {
+    guard let normalizedAxis = normalizeOrNil(axis) else {
+        return 0
+    }
+
+    let dotValue = simd_dot(from, to)
+    let crossValue = simd_cross(from, to)
+    let angleRadians = atan2(simd_dot(crossValue, normalizedAxis), dotValue)
+    return angleRadians.isFinite ? radiansToDegrees(radians: angleRadians) : 0
 }
 
 private func applyGizmoHandleColor(entityId: EntityID, color: simd_float4) {
