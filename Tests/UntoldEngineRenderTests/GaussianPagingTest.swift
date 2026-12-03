@@ -610,7 +610,9 @@ final class GaussianPagingTest: BaseRenderSetup {
         let pipelines = try XCTUnwrap(GaussianChunkCullPipelineStates.current())
         let budgetState = try budgetStateBuffer()
         let densityHistogram = try densityHistogramBuffer()
+        let farDensityHistogram = try farDensityHistogramBuffer()
         densityHistogram.contents().storeBytes(of: GaussianBudgetDensityHistogram(), as: GaussianBudgetDensityHistogram.self)
+        farDensityHistogram.contents().storeBytes(of: GaussianBudgetDensityHistogram(), as: GaussianBudgetDensityHistogram.self)
         memset(fixture.table.demandTables[0].contents(), 0, fixture.table.demandTables[0].length)
         runSynchronously { commandBuffer in
             guard let encoder = commandBuffer.makeComputeCommandEncoder() else { return }
@@ -622,6 +624,7 @@ final class GaussianPagingTest: BaseRenderSetup {
                 chunkSet: fixture.table.visibleChunkSets[0],
                 budgetState: budgetState,
                 densityHistogram: densityHistogram,
+                farDensityHistogram: farDensityHistogram,
                 constants: constants,
                 hzbTexture: textureResources.hzbDepthPyramid ?? textureResources.depthMap,
                 residency: fixture.table.residencyTables[0],
@@ -1784,7 +1787,7 @@ final class GaussianPagingTest: BaseRenderSetup {
         XCTAssertEqual(MemoryLayout<GaussianChunkPagingConstants>.offset(of: \.frameIndex), 8)
         XCTAssertEqual(MemoryLayout<GaussianChunkPagingConstants>.offset(of: \.fadeFrames), 12)
         XCTAssertEqual(MemoryLayout<GaussianChunkPagingConstants>.offset(of: \.debugMode), 16)
-        XCTAssertEqual(MemoryLayout<GaussianChunkCullConstants>.stride, 208)
+        XCTAssertEqual(MemoryLayout<GaussianChunkCullConstants>.stride, 240)
         XCTAssertEqual(MemoryLayout<GaussianChunkCullConstants>.offset(of: \.paged), 172)
         XCTAssertEqual(MemoryLayout<GaussianChunkCullConstants>.offset(of: \.rangeCount), 176)
         XCTAssertEqual(MemoryLayout<GaussianChunkCullConstants>.offset(of: \.hzbRateMapSizes), 192)

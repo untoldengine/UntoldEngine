@@ -283,18 +283,37 @@ final class GaussianChunkCullMathTests: XCTestCase {
 
     // MARK: - Priority-band density cap (distance-prioritized budget, issue #1423)
 
-    /// A near band whose own demand already exceeds the whole grant gets exactly the cap it
-    /// would get solved alone (never thinned further by the far band's demand), and the far
-    /// band is left with nothing — modelled on gardenscene's lod0 (≈3.33M splats) against an
-    /// effective working-set budget far smaller than the scene's total demand.
-    func testDensityCapByBandNeverPenalizesTheNearBandWhenItAloneExceedsTheGrant() {
+    /// `nearPriorityShare` 1.0 restores the original "near takes the whole grant first" solve
+    /// exactly: a near band whose own demand already exceeds the whole grant gets exactly the
+    /// cap it would get solved alone, and the far band is left with nothing — modelled on
+    /// gardenscene's lod0 (≈3.33M splats) against an effective working-set budget far smaller
+    /// than the scene's total demand. Confirmed by the Sandbox repro (issue #1423) to starve the
+    /// far band outright in this configuration, which is why the default share is below 1.0.
+    func testNearPriorityShareOneReproducesTheOriginalUnconditionalProtection() {
         let near = GaussianChunkCullMath.densityHistogram(chunks: (0 ..< 50).map { _ in (splatCount: UInt32(10000), screenArea: Float(1.0)) })
         let far = GaussianChunkCullMath.densityHistogram(chunks: (0 ..< 50).map { _ in (splatCount: UInt32(10000), screenArea: Float(1.0)) })
         let grant: UInt32 = 400_000 // below the near band's own 500,000 splat demand
         let alone = GaussianChunkCullMath.densityCap(histogram: near, grant: grant)
-        let (nearCap, farCap) = GaussianChunkCullMath.densityCap(near: near, far: far, grant: grant)
+        let (nearCap, farCap) = GaussianChunkCullMath.densityCap(near: near, far: far, grant: grant, nearPriorityShare: 1.0)
         XCTAssertEqual(nearCap, alone, "the near band's cap is exactly what it would get solved alone")
         XCTAssertEqual(farCap, 0, "nothing is left for the far band")
+    }
+
+    /// Below 1.0, near is bounded by its own share rather than unconditionally protected: with
+    /// both bands demanding 500,000 against a 400,000 grant and an 0.8 share, near is solved
+    /// against only 320,000 (thinned below what it would get alone) and far is guaranteed its
+    /// floor, (1 − share) × grant = 80,000 — never the zero a 1.0 share would have left it.
+    func testNearPriorityShareBelowOneBoundsNearAndGuaranteesFarAFloor() {
+        let near = GaussianChunkCullMath.densityHistogram(chunks: (0 ..< 50).map { _ in (splatCount: UInt32(10000), screenArea: Float(1.0)) })
+        let far = GaussianChunkCullMath.densityHistogram(chunks: (0 ..< 50).map { _ in (splatCount: UInt32(10000), screenArea: Float(1.0)) })
+        let grant: UInt32 = 400_000
+        let share: Float = 0.8
+        let nearAloneAtFullGrant = GaussianChunkCullMath.densityCap(histogram: near, grant: grant)
+        let nearAloneAtShare = GaussianChunkCullMath.densityCap(histogram: near, grant: UInt32(share * Float(grant)))
+        let (nearCap, farCap) = GaussianChunkCullMath.densityCap(near: near, far: far, grant: grant, nearPriorityShare: share)
+        XCTAssertEqual(nearCap, nearAloneAtShare, "near is solved against its share of the grant, not the whole grant")
+        XCTAssertLessThan(nearCap, nearAloneAtFullGrant, "and so is thinned further than a 1.0 share would leave it")
+        XCTAssertGreaterThan(farCap, 0, "far keeps a guaranteed floor instead of being starved to zero")
     }
 
     /// A near band that fits the grant alone keeps its full (infinite) cap, and the far band
@@ -303,8 +322,8 @@ final class GaussianChunkCullMathTests: XCTestCase {
     func testDensityCapByBandLetsTheFarBandAbsorbTheWholeShortfall() {
         let near = GaussianChunkCullMath.densityHistogram(chunks: (0 ..< 20).map { _ in (splatCount: UInt32(10000), screenArea: Float(1.0)) }) // 200,000
         let far = GaussianChunkCullMath.densityHistogram(chunks: (0 ..< 50).map { _ in (splatCount: UInt32(10000), screenArea: Float(1.0)) }) // 500,000
-        let grant: UInt32 = 400_000 // fits the near band alone; the union (700,000) does not
-        let (nearCap, farCap) = GaussianChunkCullMath.densityCap(near: near, far: far, grant: grant)
+        let grant: UInt32 = 400_000 // fits the near band alone (and its 1.0-share ceiling); the union (700,000) does not
+        let (nearCap, farCap) = GaussianChunkCullMath.densityCap(near: near, far: far, grant: grant, nearPriorityShare: 1.0)
         XCTAssertEqual(nearCap, .infinity, "the near band fits the grant alone")
         let uniformCap = GaussianChunkCullMath.densityCap(
             histogram: GaussianChunkCullMath.densityHistogram(chunks: (0 ..< 70).map { _ in (splatCount: UInt32(10000), screenArea: Float(1.0)) }),
@@ -312,6 +331,36 @@ final class GaussianChunkCullMathTests: XCTestCase {
         )
         XCTAssertLessThan(farCap, uniformCap, "banding pushes more of the shortfall onto the far band than a uniform cap would")
         XCTAssertGreaterThan(farCap, 0)
+    }
+
+    /// `mixDensityCap` (issue #1423): the exact endpoint at t's extremes, a linear blend between
+    /// two finite caps, and — the one case a raw mix cannot take, since infinity times zero is
+    /// NaN, not zero — the nearer endpoint outright, never a blend, whenever either cap is
+    /// infinite and t has not fully reached it.
+    func testMixedQuotaBlendsTheTwoBandsGrantsContinuouslyEvenAcrossAnInfiniteCap() {
+        let splatCount: UInt32 = 1000
+        let area: Float = 1.0
+
+        // Two finite caps: a linear blend of the quotas each alone would grant.
+        XCTAssertEqual(GaussianChunkCullMath.mixedQuota(nearCap: 2000, farCap: 100, screenArea: area, splatCount: splatCount, t: 0), 1000, "t = 0 is exactly the near band's own grant")
+        XCTAssertEqual(GaussianChunkCullMath.mixedQuota(nearCap: 2000, farCap: 100, screenArea: area, splatCount: splatCount, t: 1), 100, "t = 1 is exactly the far band's own grant")
+        XCTAssertEqual(GaussianChunkCullMath.mixedQuota(nearCap: 2000, farCap: 100, screenArea: area, splatCount: splatCount, t: 0.5), 550)
+
+        // An infinite cap (a band that currently grants the chunk's whole count) blends like any
+        // other finite grant — quota(densityCap:) already resolves it to splatCount before the
+        // blend ever sees it — so there is no NaN and, critically, no discontinuity: adjacent t
+        // values differ by only a few splats, not by hundreds, all the way through t = 0.5 (the
+        // point an earlier, cap-blending version of this used as a hard switch and which showed
+        // up as chunks visibly flickering on and off, issue #1423).
+        let nearInfiniteQuotas = (0 ... 20).map { step in
+            GaussianChunkCullMath.mixedQuota(nearCap: .infinity, farCap: 100, screenArea: area, splatCount: splatCount, t: Float(step) / 20)
+        }
+        XCTAssertEqual(nearInfiniteQuotas.first, 1000)
+        XCTAssertEqual(nearInfiniteQuotas.last, 100)
+        for (a, b) in zip(nearInfiniteQuotas, nearInfiniteQuotas.dropFirst()) {
+            XCTAssertLessThanOrEqual(abs(Int(a) - Int(b)), 50, "no step changes the quota by more than a fraction of the total range")
+        }
+        XCTAssertFalse(Float(GaussianChunkCullMath.mixedQuota(nearCap: .infinity, farCap: 100, screenArea: area, splatCount: splatCount, t: 0.5)).isNaN)
     }
 
     // MARK: - The cross-fade

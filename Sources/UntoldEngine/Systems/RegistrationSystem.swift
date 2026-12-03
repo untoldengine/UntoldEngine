@@ -6233,6 +6233,40 @@ public func gaussianPagingStats(entityId: EntityID) -> GaussianPagingStats? {
     scene.get(component: GaussianComponent.self, for: entityId)?.pager?.stats
 }
 
+/// The frame's shared Gaussian working-set budget solve — two or three frames late, the GPU
+/// readback's own lag — for diagnosing whether a scene's chunked entities are actually being
+/// thinned by the working-set budget, independent of how the render looks: `requestedSplats`
+/// is what every chunked entity's visible chunks asked for this frame, `quotaSplats` is what
+/// the budget actually granted (equal to `requestedSplats` when nothing was cut), `densityCap`
+/// (and `farDensityCap`, the far priority band's — see `GaussianPagingPolicy
+/// .distancePrioritizedBudget`, issue #1423) are the per-chunk screen-weighted quota's caps,
+/// `+infinity` when every chunk draws whole. nil before any chunked entity has completed a
+/// frame.
+public struct GaussianBudgetSnapshot: Equatable, Sendable {
+    public var requestedSplats: Int
+    public var quotaSplats: Int
+    public var reservedSplats: Int
+    public var budget: Int
+    public var scale: Float
+    public var densityCap: Float
+    public var farDensityCap: Float
+}
+
+public func gaussianBudgetSnapshot() -> GaussianBudgetSnapshot? {
+    let workingSet = GaussianSharedWorkingSet.shared
+    guard workingSet.capacity > 0 else { return nil }
+    let state = workingSet.lastBudgetState
+    return GaussianBudgetSnapshot(
+        requestedSplats: Int(state.requestedSplats),
+        quotaSplats: Int(state.quotaSplats),
+        reservedSplats: Int(state.reservedSplats),
+        budget: Int(state.budget),
+        scale: state.scale,
+        densityCap: state.densityCap,
+        farDensityCap: state.farDensityCap
+    )
+}
+
 func removeEntityCamera(entityId: EntityID) {
     if scene.get(component: CameraComponent.self, for: entityId) != nil {
         scene.remove(component: CameraComponent.self, from: entityId)

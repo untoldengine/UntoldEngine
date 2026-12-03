@@ -317,9 +317,10 @@ public func executeGaussianFrustumCulling(_ commandBuffer: MTLCommandBuffer) {
     let chunkPipelines = GaussianChunkCullPipelineStates.current()
     let budgetState = workingSet.budgetState
     let densityHistogram = workingSet.densityHistogram
+    let farDensityHistogram = workingSet.farDensityHistogram
     let frameSlot = min(renderInfo.currentInFlightFrameSlot, maxInFlightCommandBuffers - 1)
-    if let chunkPipelines, let budgetState, let densityHistogram {
-        encodeGaussianBudgetReset(computeEncoder, pipelines: chunkPipelines, budgetState: budgetState, densityHistogram: densityHistogram)
+    if let chunkPipelines, let budgetState, let densityHistogram, let farDensityHistogram {
+        encodeGaussianBudgetReset(computeEncoder, pipelines: chunkPipelines, budgetState: budgetState, densityHistogram: densityHistogram, farDensityHistogram: farDensityHistogram)
         profileTotals.dispatchCount += 1
     }
     let hzb = gaussianHZBInputs()
@@ -353,7 +354,7 @@ public func executeGaussianFrustumCulling(_ commandBuffer: MTLCommandBuffer) {
         let matrices = GaussianEntityFrameMatrices(worldTransform: worldTransformComponent, gaussianComponent: gaussianComponent, cameraComponent: cameraComponent)
 
         if gaussianComponent.isChunked {
-            guard let chunkPipelines, let budgetState, let densityHistogram, let chunkTable = gaussianComponent.chunkTable,
+            guard let chunkPipelines, let budgetState, let densityHistogram, let farDensityHistogram, let chunkTable = gaussianComponent.chunkTable,
                   frameSlot < chunkTable.visibleChunks.count, frameSlot < chunkTable.visibleChunkSets.count
             else {
                 handleError(.pipelineStateNulled, "Gaussian chunk kernels")
@@ -375,7 +376,8 @@ public func executeGaussianFrustumCulling(_ commandBuffer: MTLCommandBuffer) {
                 hzbValid: hzb.valid,
                 forceAllVisible: gaussianComponent.opacityScale <= 0 ? false : GaussianDebugOptions.shared.disableChunkCull,
                 uniformQuotas: uniformQuotas,
-                paged: gaussianComponent.pager == nil ? 0 : 1
+                paged: gaussianComponent.pager == nil ? 0 : 1,
+                cameraPositionWorld: matrices.effectiveCameraPosition
             )
             // A hidden entity lists no chunk and its pager does not tick: no demand, no reads,
             // its pages kept for when it reappears.
@@ -459,6 +461,7 @@ public func executeGaussianFrustumCulling(_ commandBuffer: MTLCommandBuffer) {
                 chunkSet: chunkSet,
                 budgetState: budgetState,
                 densityHistogram: densityHistogram,
+                farDensityHistogram: farDensityHistogram,
                 constants: chunkConstants,
                 hzbTexture: hzb.texture,
                 residency: pagerBindings?.residency,
@@ -492,7 +495,8 @@ public func executeGaussianFrustumCulling(_ commandBuffer: MTLCommandBuffer) {
                         hzbValid: hzb.valid,
                         forceAllVisible: false,
                         uniformQuotas: uniformQuotas,
-                        paged: 2
+                        paged: 2,
+                        cameraPositionWorld: matrices.effectiveCameraPosition
                     )
                     let tierBindings = tierPager.tick(slot: frameSlot, frame: GaussianPagerFrameInputs(
                         cullConstants: tierConstants,
@@ -634,7 +638,7 @@ public func executeGaussianFrustumCulling(_ commandBuffer: MTLCommandBuffer) {
     // entities went by), each entity's quota pass grants its visible chunks
     // min(splats, floor(cap × screen area)), and the state and the histogram are published for
     // this slot's readback.
-    if let chunkPipelines, let budgetState, let densityHistogram {
+    if let chunkPipelines, let budgetState, let densityHistogram, let farDensityHistogram {
         let scaleConstants = gaussianBudgetScaleConstants(
             budget: capacity,
             resetHysteresis: workingSet.takeHysteresisReset(),
@@ -642,7 +646,7 @@ public func executeGaussianFrustumCulling(_ commandBuffer: MTLCommandBuffer) {
             densityFloor: frameDensityFloor,
             tierShifts: maximumTierShifts ?? (0, 0)
         )
-        encodeGaussianBudgetScale(computeEncoder, pipelines: chunkPipelines, budgetState: budgetState, densityHistogram: densityHistogram, constants: scaleConstants)
+        encodeGaussianBudgetScale(computeEncoder, pipelines: chunkPipelines, budgetState: budgetState, densityHistogram: densityHistogram, farDensityHistogram: farDensityHistogram, constants: scaleConstants)
         profileTotals.dispatchCount += 1
         for chunked in chunkedEntities {
             encodeGaussianChunkQuotas(
@@ -658,14 +662,18 @@ public func executeGaussianFrustumCulling(_ commandBuffer: MTLCommandBuffer) {
             )
             profileTotals.dispatchCount += 1
         }
-        if let readback = workingSet.budgetReadback(slot: frameSlot), let densityReadback = workingSet.densityReadback(slot: frameSlot) {
+        if let readback = workingSet.budgetReadback(slot: frameSlot), let densityReadback = workingSet.densityReadback(slot: frameSlot),
+           let farDensityReadback = workingSet.farDensityReadback(slot: frameSlot)
+        {
             encodeGaussianBudgetPublish(
                 computeEncoder,
                 pipelines: chunkPipelines,
                 budgetState: budgetState,
                 readback: readback,
                 densityHistogram: densityHistogram,
-                densityReadback: densityReadback
+                densityReadback: densityReadback,
+                farDensityHistogram: farDensityHistogram,
+                farDensityReadback: farDensityReadback
             )
             profileTotals.dispatchCount += 1
         }
@@ -942,7 +950,8 @@ public func executeGaussianPreprocess(_ commandBuffer: MTLCommandBuffer) {
                 viewMatrix: matrices.viewMatrix,
                 hzbValid: hzb.valid,
                 uniformQuotas: uniformQuotas,
-                paged: pagerBindings == nil ? 0 : 1
+                paged: pagerBindings == nil ? 0 : 1,
+                cameraPositionWorld: matrices.effectiveCameraPosition
             )
             // The coarse levels the cull and the quota pass of this frame ran with, on the same
             // clock (the pager's tick, or the executed-frame counter the cull stepped).

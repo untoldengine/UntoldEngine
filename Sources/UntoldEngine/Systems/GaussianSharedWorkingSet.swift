@@ -54,6 +54,13 @@ final class GaussianSharedWorkingSet: @unchecked Sendable {
     private var _densityHistogram: MTLBuffer?
     private var densityReadbacks: [MTLBuffer?] = Array(repeating: nil, count: maxInFlightCommandBuffers)
     private var _lastDensityHistogram = GaussianBudgetDensityHistogram()
+    /// The far priority band's density histogram (issue #1423), same lifecycle as
+    /// `_densityHistogram`/`densityReadbacks`: empty (every tier zero) whenever
+    /// `GaussianPagingPolicy.distancePrioritizedBudget` is off, since every chunk cull then
+    /// bins near.
+    private var _farDensityHistogram: MTLBuffer?
+    private var farDensityReadbacks: [MTLBuffer?] = Array(repeating: nil, count: maxInFlightCommandBuffers)
+    private var _lastFarDensityHistogram = GaussianBudgetDensityHistogram()
     /// The entity enumeration the preprocess stamped into each slot's records, so the draw builds
     /// its constants table from the same order even when the scene changed in between or the
     /// preprocess was skipped this frame (asset loading gate) and the slot is stale.
@@ -98,6 +105,13 @@ final class GaussianSharedWorkingSet: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return _lastDensityHistogram
+    }
+
+    /// The far priority band's density histogram of the last completed frame (issue #1423).
+    var lastFarDensityHistogram: GaussianBudgetDensityHistogram {
+        lock.lock()
+        defer { lock.unlock() }
+        return _lastFarDensityHistogram
     }
 
     /// The working-set budget in splats for this platform: the override when set, otherwise the
@@ -166,6 +180,7 @@ final class GaussianSharedWorkingSet: @unchecked Sendable {
         let complete = visibleSets.allSatisfy { $0 != nil } && entityConstants.allSatisfy { $0 != nil } && keys.allSatisfy { $0 != nil }
             && _budgetState != nil && budgetReadbacks.allSatisfy { $0 != nil }
             && _densityHistogram != nil && densityReadbacks.allSatisfy { $0 != nil }
+            && _farDensityHistogram != nil && farDensityReadbacks.allSatisfy { $0 != nil }
         if complete, exact ? wanted == _capacity : wanted <= _capacity {
             return true
         }
@@ -178,6 +193,8 @@ final class GaussianSharedWorkingSet: @unchecked Sendable {
         var newBudgetReadbacks = budgetReadbacks
         var newDensityHistogram = _densityHistogram
         var newDensityReadbacks = densityReadbacks
+        var newFarDensityHistogram = _farDensityHistogram
+        var newFarDensityReadbacks = farDensityReadbacks
         for slot in 0 ..< maxInFlightCommandBuffers {
             if newCapacity != _capacity || newKeys[slot] == nil || newRecords[slot] == nil {
                 guard let keyBuffer = device.makeBuffer(length: MemoryLayout<UInt64>.stride * newCapacity, options: .storageModeShared),
@@ -206,6 +223,12 @@ final class GaussianSharedWorkingSet: @unchecked Sendable {
                 readback.contents().storeBytes(of: GaussianBudgetDensityHistogram(), as: GaussianBudgetDensityHistogram.self)
                 newDensityReadbacks[slot] = readback
             }
+            if newFarDensityReadbacks[slot] == nil {
+                guard let readback = device.makeBuffer(length: MemoryLayout<GaussianBudgetDensityHistogram>.stride, options: .storageModeShared) else { return false }
+                readback.label = "Gaussian Far Budget Density Readback \(slot)"
+                readback.contents().storeBytes(of: GaussianBudgetDensityHistogram(), as: GaussianBudgetDensityHistogram.self)
+                newFarDensityReadbacks[slot] = readback
+            }
         }
         if newBudgetState == nil {
             guard let state = device.makeBuffer(length: MemoryLayout<GaussianBudgetState>.stride, options: .storageModeShared) else { return false }
@@ -218,6 +241,12 @@ final class GaussianSharedWorkingSet: @unchecked Sendable {
             histogram.label = "Gaussian Budget Density Histogram"
             histogram.contents().storeBytes(of: GaussianBudgetDensityHistogram(), as: GaussianBudgetDensityHistogram.self)
             newDensityHistogram = histogram
+        }
+        if newFarDensityHistogram == nil {
+            guard let histogram = device.makeBuffer(length: MemoryLayout<GaussianBudgetDensityHistogram>.stride, options: .storageModeShared) else { return false }
+            histogram.label = "Gaussian Far Budget Density Histogram"
+            histogram.contents().storeBytes(of: GaussianBudgetDensityHistogram(), as: GaussianBudgetDensityHistogram.self)
+            newFarDensityHistogram = histogram
         }
         for index in newEntityConstants.indices where newEntityConstants[index] == nil {
             guard let buffer = device.makeBuffer(
@@ -238,6 +267,8 @@ final class GaussianSharedWorkingSet: @unchecked Sendable {
         budgetReadbacks = newBudgetReadbacks
         _densityHistogram = newDensityHistogram
         densityReadbacks = newDensityReadbacks
+        _farDensityHistogram = newFarDensityHistogram
+        farDensityReadbacks = newFarDensityReadbacks
         _capacity = newCapacity
         MemoryBudgetManager.shared.setGaussianWorkingSetBytes(residentBytesLocked)
         return true
@@ -271,6 +302,20 @@ final class GaussianSharedWorkingSet: @unchecked Sendable {
         return densityReadbacks[min(slot, densityReadbacks.count - 1)]
     }
 
+    /// The far priority band's persistent density histogram (issue #1423).
+    var farDensityHistogram: MTLBuffer? {
+        lock.lock()
+        defer { lock.unlock() }
+        return _farDensityHistogram
+    }
+
+    /// The copy of the far density histogram the frame publishes for `slot`'s readback.
+    func farDensityReadback(slot: Int) -> MTLBuffer? {
+        lock.lock()
+        defer { lock.unlock() }
+        return farDensityReadbacks[min(slot, farDensityReadbacks.count - 1)]
+    }
+
     /// Forgets the previous frames' scale and density cap, so the next frame takes its target
     /// directly. For tests that want to start from a known state with no frame in flight; a
     /// running scene resets through `noteFrameWithoutEntities` on the GPU's own timeline instead.
@@ -279,6 +324,7 @@ final class GaussianSharedWorkingSet: @unchecked Sendable {
         defer { lock.unlock() }
         _budgetState?.contents().storeBytes(of: GaussianBudgetState(), as: GaussianBudgetState.self)
         _densityHistogram?.contents().storeBytes(of: GaussianBudgetDensityHistogram(), as: GaussianBudgetDensityHistogram.self)
+        _farDensityHistogram?.contents().storeBytes(of: GaussianBudgetDensityHistogram(), as: GaussianBudgetDensityHistogram.self)
         _hysteresisResetPending = false
     }
 
@@ -322,7 +368,7 @@ final class GaussianSharedWorkingSet: @unchecked Sendable {
         return entityOrder[min(slot, entityOrder.count - 1)]
     }
 
-    func recordCompletedFrame(visibleCount: Int, overflowCount: Int, budgetState: GaussianBudgetState? = nil, densityHistogram: GaussianBudgetDensityHistogram? = nil) {
+    func recordCompletedFrame(visibleCount: Int, overflowCount: Int, budgetState: GaussianBudgetState? = nil, densityHistogram: GaussianBudgetDensityHistogram? = nil, farDensityHistogram: GaussianBudgetDensityHistogram? = nil) {
         lock.lock()
         _lastVisibleCount = visibleCount
         _lastOverflowCount = overflowCount
@@ -331,6 +377,9 @@ final class GaussianSharedWorkingSet: @unchecked Sendable {
         }
         if let densityHistogram {
             _lastDensityHistogram = densityHistogram
+        }
+        if let farDensityHistogram {
+            _lastFarDensityHistogram = farDensityHistogram
         }
         lock.unlock()
     }
@@ -345,7 +394,8 @@ final class GaussianSharedWorkingSet: @unchecked Sendable {
     private var residentBytesLocked: Int {
         let buffers: [MTLBuffer?] =
             keys + records + visibleSets + entityConstants +
-            budgetReadbacks + [_budgetState] + densityReadbacks + [_densityHistogram]
+            budgetReadbacks + [_budgetState] + densityReadbacks + [_densityHistogram] +
+            farDensityReadbacks + [_farDensityHistogram]
         return buffers.reduce(0) { $0 + ($1?.length ?? 0) }
     }
 

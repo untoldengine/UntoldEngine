@@ -177,13 +177,12 @@ final class GaussianPagingPolicyTests: XCTestCase {
 
     // MARK: - Priority-band fill density cap (distance-prioritized paging, issue #1423)
 
-    /// `fillDensityCapByBand` protects the near band's paging demand from the far band's: when
-    /// the near band's own demand already exceeds the room, it gets exactly the cap it would
-    /// get solved alone and the far band is left with none; when the near band fits the room
-    /// alone, it keeps an infinite cap and the far band absorbs the whole remaining demand
-    /// against whatever room is left — strictly less room than the uniform single-histogram
-    /// solve over their union would leave it, since the near band is never asked to share.
-    func testFillDensityCapByBandProtectsTheNearBandFromTheFarBandsDemand() {
+    /// `nearPriorityShare` 1.0 restores the original "near takes the whole room first" solve
+    /// exactly: when the near band's own demand already exceeds the room, it gets exactly the
+    /// cap it would get solved alone and the far band is left with none; when the near band
+    /// fits the room alone, it keeps an infinite cap and the far band absorbs the whole
+    /// remaining demand against whatever room is left.
+    func testFillDensityCapByBandAtShareOneReproducesTheOriginalUnconditionalProtection() {
         func chunksHistogram(count: Int, n: UInt32, area: Float) -> GaussianBudgetDensityHistogram {
             var histogram = GaussianBudgetDensityHistogram()
             for _ in 0 ..< count {
@@ -197,13 +196,13 @@ final class GaussianPagingPolicyTests: XCTestCase {
         let far = chunksHistogram(count: 50, n: 10000, area: 1)
         let room: Float = 400_000
         let alone = GaussianPagingPolicy.fillDensityCap(histogram: near, room: room, levels: nil)
-        let (nearCap, farCap) = GaussianPagingPolicy.fillDensityCapByBand(near: near, far: far, room: room, levels: nil)
+        let (nearCap, farCap) = GaussianPagingPolicy.fillDensityCapByBand(near: near, far: far, room: room, levels: nil, nearPriorityShare: 1.0)
         XCTAssertEqual(nearCap, alone, "the near band's cap is exactly what it would get solved alone")
         XCTAssertEqual(farCap, 0, "nothing is left for the far band")
 
         // The near band (200,000) fits the room alone; the far band (500,000) absorbs the rest.
         let smallNear = chunksHistogram(count: 20, n: 10000, area: 1)
-        let (smallNearCap, farCapAfterFit) = GaussianPagingPolicy.fillDensityCapByBand(near: smallNear, far: far, room: room, levels: nil)
+        let (smallNearCap, farCapAfterFit) = GaussianPagingPolicy.fillDensityCapByBand(near: smallNear, far: far, room: room, levels: nil, nearPriorityShare: 1.0)
         XCTAssertEqual(smallNearCap, .infinity, "the near band fits the room alone")
         let union = chunksHistogram(count: 70, n: 10000, area: 1)
         let uniformCap = GaussianPagingPolicy.fillDensityCap(histogram: union, room: room, levels: nil)
@@ -211,16 +210,42 @@ final class GaussianPagingPolicyTests: XCTestCase {
         XCTAssertGreaterThan(farCapAfterFit, 0)
     }
 
+    /// Below 1.0, near is bounded by its own share of the room, and far is guaranteed a floor
+    /// of at least `(1 - share) * room` — the Sandbox repro of issue #1423 found a 1.0 share
+    /// starves far to exactly 0 whenever near's own demand alone saturates the room, which this
+    /// default protects against.
+    func testFillDensityCapByBandBelowOneGuaranteesFarAFloor() {
+        func chunksHistogram(count: Int, n: UInt32, area: Float) -> GaussianBudgetDensityHistogram {
+            var histogram = GaussianBudgetDensityHistogram()
+            for _ in 0 ..< count {
+                GaussianPagingPolicy.addFillTerm(to: &histogram, splatCount: n, area: area, coarseCounts: (0, 0))
+            }
+            return histogram
+        }
+        let near = chunksHistogram(count: 50, n: 10000, area: 1) // 500,000, exceeds the room alone
+        let far = chunksHistogram(count: 50, n: 10000, area: 1)
+        let room: Float = 400_000
+        let share: Float = 0.8
+        let (nearCap, farCap) = GaussianPagingPolicy.fillDensityCapByBand(near: near, far: far, room: room, levels: nil, nearPriorityShare: share)
+        let nearAloneAtShare = GaussianPagingPolicy.fillDensityCap(histogram: near, room: share * room, levels: nil)
+        XCTAssertEqual(nearCap, nearAloneAtShare, "near is solved against its share of the room, not the whole room")
+        XCTAssertGreaterThan(farCap, 0, "far keeps a guaranteed floor instead of being starved to zero")
+    }
+
     func testNearPriorityDistanceAndDistancePrioritizedBudgetKnobs() {
         XCTAssertEqual(GaussianPagingPolicy.nearPriorityDistanceInEffect, GaussianPagingPolicy.nearPriorityDistance)
-        XCTAssertTrue(GaussianPagingPolicy.distancePrioritizedBudget, "on by default")
+        XCTAssertEqual(GaussianPagingPolicy.nearPriorityShareInEffect, GaussianPagingPolicy.nearPriorityShare)
+        XCTAssertFalse(GaussianPagingPolicy.distancePrioritizedBudget, "off by default: every chunk bins near until a caller opts in with a scene-matched nearPriorityDistance")
         GaussianPagingPolicy.nearPriorityDistanceOverride = 42
         XCTAssertEqual(GaussianPagingPolicy.nearPriorityDistanceInEffect, 42)
-        GaussianPagingPolicy.distancePrioritizedBudget = false
-        XCTAssertFalse(GaussianPagingPolicy.distancePrioritizedBudget)
+        GaussianPagingPolicy.nearPriorityShareOverride = 0.5
+        XCTAssertEqual(GaussianPagingPolicy.nearPriorityShareInEffect, 0.5)
+        GaussianPagingPolicy.distancePrioritizedBudget = true
+        XCTAssertTrue(GaussianPagingPolicy.distancePrioritizedBudget)
         GaussianPagingPolicy.resetKnobs()
         XCTAssertEqual(GaussianPagingPolicy.nearPriorityDistanceInEffect, GaussianPagingPolicy.nearPriorityDistance)
-        XCTAssertTrue(GaussianPagingPolicy.distancePrioritizedBudget)
+        XCTAssertEqual(GaussianPagingPolicy.nearPriorityShareInEffect, GaussianPagingPolicy.nearPriorityShare)
+        XCTAssertFalse(GaussianPagingPolicy.distancePrioritizedBudget)
     }
 
     func testUniformModeWantsTheScaledCount() {

@@ -48,6 +48,7 @@ using namespace metal;
 kernel void gaussianResetBudgetRequest(
     device GaussianBudgetState *state [[buffer(gaussianBudgetStateIndex)]],
     device GaussianBudgetDensityHistogram *histogram [[buffer(gaussianBudgetDensityHistogramIndex)]],
+    device GaussianBudgetDensityHistogram *farHistogram [[buffer(gaussianBudgetFarDensityHistogramIndex)]],
     uint index [[thread_position_in_grid]])
 {
     if (index < (uint)gaussianBudgetDensityTierCount) {
@@ -57,6 +58,12 @@ kernel void gaussianResetBudgetRequest(
         histogram->tiers[index].coarse2 = 0u;
         histogram->tiers[index].levelledSplats = 0u;
         histogram->tiers[index].levelledScaledArea = 0u;
+        farHistogram->tiers[index].splats = 0u;
+        farHistogram->tiers[index].scaledArea = 0u;
+        farHistogram->tiers[index].coarse1 = 0u;
+        farHistogram->tiers[index].coarse2 = 0u;
+        farHistogram->tiers[index].levelledSplats = 0u;
+        farHistogram->tiers[index].levelledScaledArea = 0u;
     }
     if (index != 0u) return;
     state->requestedSplats = 0u;
@@ -69,6 +76,10 @@ kernel void gaussianResetBudgetRequest(
     histogram->fullDensity = 0.0f;
     histogram->grant = 0u;
     histogram->visibleChunks = 0u;
+    farHistogram->targetDensity = 0.0f;
+    farHistogram->fullDensity = 0.0f;
+    farHistogram->grant = 0u;
+    farHistogram->visibleChunks = 0u;
 }
 
 // One thread per whole-buffer entity, after its gaussianFinalizeVisibleSet on the same serial
@@ -171,10 +182,111 @@ static inline float gaussianBoundedRequest(const thread GaussianBudgetTiers &tie
 // target take the cap's too. With uniform quotas the cap is the scale itself (+inf when the
 // scale is 1), no solve, so the per-chunk rule reproduces floor(scale · splatCount) byte for
 // byte. The solve is recorded in the histogram's header for the readback.
+// Loads one priority band's histogram into thread memory (the same per-tier unpacking
+// gaussianComputeBudgetScale always did) and returns its highest non-empty tier, -1 when the
+// band is empty.
+static inline int gaussianLoadBudgetTiers(const device GaussianBudgetDensityHistogram *histogram, thread GaussianBudgetTiers &tiers)
+{
+    int highestTier = -1;
+    for (uint tier = 0u; tier < (uint)gaussianBudgetDensityTierCount; ++tier) {
+        const GaussianBudgetDensityTier entry = histogram->tiers[tier];
+        tiers.splats[tier] = (float)entry.splats;
+        tiers.area[tier] = entry.splats == 0u ? 0.0f : (float)entry.scaledArea / gaussianDensityTierFloor(tier);
+        const uint levelled = min(entry.levelledSplats, entry.splats);
+        tiers.levelled[tier] = (float)levelled;
+        tiers.levelledArea[tier] = levelled == 0u ? 0.0f : (float)min(entry.levelledScaledArea, entry.scaledArea) / gaussianDensityTierFloor(tier);
+        tiers.coarse1[tier] = (float)entry.coarse1;
+        tiers.coarse2[tier] = (float)entry.coarse2;
+        if (entry.splats != 0u) highestTier = (int)tier;
+    }
+    return highestTier;
+}
+
+// One priority band's density-cap solve (issue #1423): the same 24-step bisection
+// gaussianComputeBudgetScale always ran over one histogram, factored out so it runs once for
+// the near band against the frame's whole room and once for the far band against whatever room
+// the near band's actual (post-hysteresis) grant leaves — `GaussianChunkCullMath.densityCap
+// (near:far:grant:)` is its CPU mirror. `grantValue` is this band's share of the room (the whole
+// room for the near band; the remainder for the far band); `previousCap` and `histogramOut` are
+// this band's own persistent state, so each band's hysteresis (a fall at once, a smoothed rise)
+// runs independently of the other's.
+static inline float gaussianSolveBandDensityCap(
+    const device GaussianBudgetDensityHistogram *histogram,
+    device GaussianBudgetDensityHistogram *histogramOut,
+    const float grantValue,
+    const float previousCap,
+    const bool takeTarget,
+    const bool wholeBand,
+    constant GaussianBudgetScaleConstants &constants,
+    thread GaussianBudgetTiers &tiers)
+{
+    const int highestTier = gaussianLoadBudgetTiers(histogram, tiers);
+    const bool anyChunk = highestTier >= 0;
+    const float fullDensity = anyChunk ? gaussianDensityTierFloor((uint)(highestTier + 1)) : INFINITY;
+    // The climb tail (GaussianChunkCullMath.climbDensity): the densest tiers holding together at
+    // most kGaussianBudgetDensityClimbTail of this band's own request are left to the whole, so
+    // a band with little of the frame's splats does not climb to "whole" in one step just
+    // because the shared fraction is coarse at the frame's total scale.
+    float bandRequested = 0.0f;
+    for (uint tier = 0u; tier < (uint)gaussianBudgetDensityTierCount; ++tier) {
+        bandRequested += tiers.splats[tier];
+    }
+    const uint tail = (uint)(kGaussianBudgetDensityClimbTail * bandRequested);
+    int climbTier = highestTier;
+    uint tailSplats = 0u;
+    while (climbTier >= 0) {
+        const uint tierSplats = (uint)tiers.splats[climbTier];
+        if (tailSplats + tierSplats > tail) break;
+        tailSplats += tierSplats;
+        --climbTier;
+    }
+    const float climbDensity = anyChunk ? gaussianDensityTierFloor((uint)(climbTier + 1)) : INFINITY;
+
+    float targetDensity;
+    if (wholeBand) {
+        targetDensity = INFINITY;
+    } else if (grantValue <= 0.0f || !anyChunk) {
+        targetDensity = 0.0f;
+    } else {
+        float lo = -16.0f;
+        float hi = log2(fullDensity);
+        if (gaussianBoundedRequest(tiers, exp2(lo), constants.densityFloor, constants.tierShift1, constants.tierShift2) > grantValue) {
+            targetDensity = 0.0f;
+        } else {
+            for (uint step = 0u; step < 24u; ++step) {
+                const float mid = (lo + hi) * 0.5f;
+                if (gaussianBoundedRequest(tiers, exp2(mid), constants.densityFloor, constants.tierShift1, constants.tierShift2) <= grantValue) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            targetDensity = exp2(lo);
+        }
+    }
+
+    float cap;
+    if (takeTarget || !(previousCap >= 0.0f) || targetDensity <= previousCap) {
+        cap = targetDensity;
+    } else {
+        const float stepTarget = targetDensity == INFINITY ? climbDensity : targetDensity;
+        const float step = max(previousCap * constants.maxStepFraction, constants.densityMinStepFraction * stepTarget);
+        cap = min(previousCap + step, targetDensity);
+        if (targetDensity == INFINITY && cap >= climbDensity) {
+            cap = INFINITY;
+        }
+    }
+    histogramOut->targetDensity = targetDensity;
+    histogramOut->fullDensity = fullDensity;
+    histogramOut->grant = (uint)max(grantValue, 0.0f);
+    return cap;
+}
+
 kernel void gaussianComputeBudgetScale(
     device GaussianBudgetState *state [[buffer(gaussianBudgetStateIndex)]],
     constant GaussianBudgetScaleConstants &constants [[buffer(gaussianBudgetScaleConstantsIndex)]],
     device GaussianBudgetDensityHistogram *histogram [[buffer(gaussianBudgetDensityHistogramIndex)]],
+    device GaussianBudgetDensityHistogram *farHistogram [[buffer(gaussianBudgetFarDensityHistogramIndex)]],
     uint index [[thread_position_in_grid]])
 {
     if (index != 0u) return;
@@ -214,90 +326,57 @@ kernel void gaussianComputeBudgetScale(
     state->scale = clamp(scale, 0.0f, 1.0f);
     state->frameCount = frameCount + 1u;
 
-    // The grant and the density cap.
+    // The grant and the density caps. With distance banding (issue #1423) the near band is
+    // solved first against the whole room, as if it alone must fit it, then the far band
+    // against whatever room the near band's actual (post-hysteresis) grant leaves — so a
+    // shortfall is absorbed by the far band first. Without banding every chunk cull binned
+    // into the near histogram alone (GaussianChunkCullConstants.distancePrioritizedBudget == 0),
+    // the far histogram stays empty, and this reduces to exactly the old single-cap solve.
     const uint grant = fits ? requested : (uint)room;
-    float targetDensity;
-    float fullDensity;
     float cap;
+    float farCap;
     if (constants.uniformQuotas != 0u) {
+        // The uniform rule has no density solve (every chunk's area is its count): both bands
+        // apply the same frame-wide scale, exactly as before banding existed.
         const float uniformScale = state->scale;
         cap = (uniformScale < 1.0f) ? uniformScale : INFINITY;
-        targetDensity = INFINITY;
-        fullDensity = INFINITY;
+        farCap = cap;
+        histogram->targetDensity = INFINITY;
+        histogram->fullDensity = INFINITY;
+        histogram->grant = grant;
+        farHistogram->targetDensity = INFINITY;
+        farHistogram->fullDensity = INFINITY;
+        farHistogram->grant = grant;
     } else {
-        // The tiers once into thread memory: the splats as floats and the area each tier's
-        // scaled area stands for, so the solve's evaluations are register arithmetic; the
-        // levelled share of each tier beside them (all zero without coarse levels).
-        GaussianBudgetTiers tiers;
-        int highestTier = -1;
-        for (uint tier = 0u; tier < (uint)gaussianBudgetDensityTierCount; ++tier) {
-            const GaussianBudgetDensityTier entry = histogram->tiers[tier];
-            tiers.splats[tier] = (float)entry.splats;
-            tiers.area[tier] = entry.splats == 0u ? 0.0f : (float)entry.scaledArea / gaussianDensityTierFloor(tier);
-            const uint levelled = min(entry.levelledSplats, entry.splats);
-            tiers.levelled[tier] = (float)levelled;
-            tiers.levelledArea[tier] = levelled == 0u ? 0.0f : (float)min(entry.levelledScaledArea, entry.scaledArea) / gaussianDensityTierFloor(tier);
-            tiers.coarse1[tier] = (float)entry.coarse1;
-            tiers.coarse2[tier] = (float)entry.coarse2;
-            if (entry.splats != 0u) highestTier = (int)tier;
-        }
-        const bool anyChunk = highestTier >= 0;
-        fullDensity = anyChunk ? gaussianDensityTierFloor((uint)(highestTier + 1)) : INFINITY;
-        // The climb density: down from the top, the tiers that together hold at most the tail
-        // of the request are left to the whole (GaussianChunkCullMath.climbDensity).
-        const uint tail = (uint)(kGaussianBudgetDensityClimbTail * (float)requested);
-        int climbTier = highestTier;
-        uint tailSplats = 0u;
-        while (climbTier >= 0) {
-            const uint tierSplats = histogram->tiers[climbTier].splats;
-            if (tailSplats + tierSplats > tail) break;
-            tailSplats += tierSplats;
-            --climbTier;
-        }
-        const float climbDensity = anyChunk ? gaussianDensityTierFloor((uint)(climbTier + 1)) : INFINITY;
-
+        // Every visible chunk, either band, fits: each band still runs the same hysteresis and
+        // climb-to-whole smoothing as the bounded case (`wholeBand` skips only the bisection,
+        // never the smoothing) — a scene that just stopped being over budget climbs to "whole"
+        // over several frames like any other rise, rather than popping every chunk to full
+        // density the instant the frame fits.
         const bool whole = requested == 0u || fits;
+        // The near band's ceiling (issue #1423): its own share of the room when banding is on,
+        // the whole room when it is off — so near is thinned, not unconditionally protected,
+        // once its own demand exceeds its share, and the far band keeps at least
+        // (1 - nearPriorityShare) of the room whatever near wants (gaussianSolveBandDensityCap's
+        // bisection can only grant near up to nearRoom, so grant - near's actual grant is bounded
+        // below by grant - nearRoom).
+        const float nearRoom = constants.distancePrioritizedBudget != 0u
+            ? max(constants.nearPriorityShare, 0.0f) * (float)grant
+            : (float)grant;
+        GaussianBudgetTiers nearTiers;
+        cap = gaussianSolveBandDensityCap(histogram, histogram, nearRoom, state->densityCap, takeTarget, whole, constants, nearTiers);
         if (whole) {
-            targetDensity = INFINITY;
-        } else if (grant == 0u || !anyChunk) {
-            targetDensity = 0.0f;
+            GaussianBudgetTiers farTiers;
+            farCap = gaussianSolveBandDensityCap(farHistogram, farHistogram, (float)grant, state->farDensityCap, takeTarget, true, constants, farTiers);
         } else {
-            const float grantValue = (float)grant;
-            float lo = -16.0f;
-            float hi = log2(fullDensity);
-            if (gaussianBoundedRequest(tiers, exp2(lo), constants.densityFloor, constants.tierShift1, constants.tierShift2) > grantValue) {
-                targetDensity = 0.0f;
-            } else {
-                for (uint step = 0u; step < 24u; ++step) {
-                    const float mid = (lo + hi) * 0.5f;
-                    if (gaussianBoundedRequest(tiers, exp2(mid), constants.densityFloor, constants.tierShift1, constants.tierShift2) <= grantValue) {
-                        lo = mid;
-                    } else {
-                        hi = mid;
-                    }
-                }
-                targetDensity = exp2(lo);
-            }
-        }
-
-        // A previous cap that is not a number at or above zero takes the target (a guard: the
-        // state never holds one); zero itself climbs by the step like any other cap.
-        const float previousCap = state->densityCap;
-        if (takeTarget || !(previousCap >= 0.0f) || targetDensity <= previousCap) {
-            cap = targetDensity;   // a fall at once; whole stays whole
-        } else {
-            const float stepTarget = whole ? climbDensity : targetDensity;
-            const float step = max(previousCap * constants.maxStepFraction, constants.densityMinStepFraction * stepTarget);
-            cap = min(previousCap + step, targetDensity);
-            if (whole && cap >= climbDensity) {
-                cap = INFINITY;   // the climb toward a fitting frame arrived: every chunk is whole
-            }
+            const float nearGranted = gaussianBoundedRequest(nearTiers, cap, constants.densityFloor, constants.tierShift1, constants.tierShift2);
+            const uint farRoom = (uint)max((float)grant - nearGranted, 0.0f);
+            GaussianBudgetTiers farTiers;
+            farCap = gaussianSolveBandDensityCap(farHistogram, farHistogram, (float)farRoom, state->farDensityCap, takeTarget, false, constants, farTiers);
         }
     }
     state->densityCap = cap;
-    histogram->targetDensity = targetDensity;
-    histogram->fullDensity = fullDensity;
-    histogram->grant = grant;
+    state->farDensityCap = farCap;
 }
 
 // The fine quota of a chunk at the cap: min(splatCount, floor(densityCap · screenArea)) — the
@@ -309,6 +388,27 @@ static inline uint gaussianLevelQuota(const float densityCap, const float screen
 {
     const float granted = densityCap * screenArea;
     return (granted >= (float)splatCount) ? splatCount : (uint)floor(max(granted, 0.0f));
+}
+
+// A chunk's quota at its priority band weight t (issue #1423): mix(nearQuota, farQuota, t) of
+// the two bands' own gaussianLevelQuota at this chunk's splatCount — never the density caps
+// themselves. Blending the caps (an earlier version of this) is NaN-prone whenever either is
+// infinite (inf * 0 is NaN, not 0) and, worse, any finite fallback for that case (e.g. picking
+// whichever cap t is nearer to) creates a hard step exactly where the fallback switches sides:
+// as a chunk's t crosses that point — or a cap flips between finite and infinite across frames
+// near the fitting boundary — its quota pops between "whole count" and "far cap's cut," which
+// reads as the chunk flickering on and off. gaussianLevelQuota already resolves an infinite cap
+// to the finite splatCount before this ever touches it, so the blend here is a sum of two
+// ordinary floats, continuous in t with no special case. Mirrored by
+// GaussianChunkCullMath.mixedQuota for tests and callers that want to predict this without a
+// GPU readback.
+static inline uint gaussianMixedQuota(const float nearCap, const float farCap, const float screenArea, const uint splatCount, const float t)
+{
+    if (t <= 0.0f) return gaussianLevelQuota(nearCap, screenArea, splatCount);
+    if (t >= 1.0f) return gaussianLevelQuota(farCap, screenArea, splatCount);
+    const float nearQuota = (float)gaussianLevelQuota(nearCap, screenArea, splatCount);
+    const float farQuota = (float)gaussianLevelQuota(farCap, screenArea, splatCount);
+    return (uint)round(mix(nearQuota, farQuota, t));
 }
 
 // One threadgroup per entity, striding over its visible chunks: quota = min(splatCount,
@@ -360,7 +460,12 @@ kernel void gaussianComputeChunkQuotas(
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
-    const float densityCap = state->densityCap;
+    // The two bands' caps (issue #1423): each entry's quota is a smoothstep blend of what the
+    // two bands would grant it at its own bandWeight (gaussianMixedQuota) — weight 0 for every
+    // entry when distance banding is off, since the cull never gives one any other weight then,
+    // so the blend always resolves to nearCap's grant alone.
+    const float nearCap = state->densityCap;
+    const float farCap = state->farDensityCap;
     const uint visibleChunkCount = chunkSet->threadgroupCount;
     const bool levels = lvl.hasCoarse != 0u && lvl.uniformQuotas == 0u && lvl.levelMode != (uint)gaussianChunkLevelModeFineOnly;
     uint mine = 0u;
@@ -375,11 +480,18 @@ kernel void gaussianComputeChunkQuotas(
         for (uint i = localIndex; i < visibleChunkCount; i += threadsPerGroup) {
             GaussianVisibleChunk entry = visibleChunks[i];
             if (!levels) {
-                entry.quota = gaussianLevelQuota(densityCap, entry.screenArea, entry.splatCount);
+                entry.quota = gaussianMixedQuota(nearCap, farCap, entry.screenArea, entry.splatCount, entry.bandWeight);
                 visibleChunks[i] = entry;
                 mine += entry.quota;
                 continue;
             }
+            // The discrete level pick (below) has no continuous generalization — a chunk cannot
+            // read "70% fine, 30% coarse" — so it still resolves to one band's cap outright, the
+            // one bandWeight is nearer to; only the quotas gaussianMixedQuota grants (fineQuota,
+            // quota1, quota2, just below) are actually blended, which is what matters for the
+            // flicker this is here to avoid (issue #1423) — the level itself already only ever
+            // changes through its own fade/hysteresis machinery, unaffected by this choice.
+            const float densityCap = entry.bandWeight < 0.5f ? nearCap : farCap;
 
             const uint chunkIndex = entry.chunkIndex & kGaussianVisibleChunkIndexMask;
             const bool outgoing = (entry.chunkIndex & kGaussianVisibleChunkOutgoing) != 0u;
@@ -397,10 +509,11 @@ kernel void gaussianComputeChunkQuotas(
             const uint level = gaussianLevelStateLevel(previous.word0);
             const uint wanted = gaussianChunkLevel(densityCap, lvl.densityFloor, (float)chunk.splatCount, entry.screenArea,
                                                    level, available, lvl.tierShift1, lvl.tierShift2, lvl.levelMode);
-            // The quota of each level at this cap: fine on the resident ranks, a coarse level on its count.
-            const uint fineQuota = gaussianLevelQuota(densityCap, entry.screenArea, resident);
-            const uint quota1 = gaussianLevelQuota(densityCap, entry.screenArea, m1);
-            const uint quota2 = gaussianLevelQuota(densityCap, entry.screenArea, m2);
+            // The quota of each level, blended between the bands at this chunk's weight: fine on
+            // the resident ranks, a coarse level on its count.
+            const uint fineQuota = gaussianMixedQuota(nearCap, farCap, entry.screenArea, resident, entry.bandWeight);
+            const uint quota1 = gaussianMixedQuota(nearCap, farCap, entry.screenArea, m1, entry.bandWeight);
+            const uint quota2 = gaussianMixedQuota(nearCap, farCap, entry.screenArea, m2, entry.bandWeight);
             const uint quotaOfLevel = level == 0u ? fineQuota : (level == 1u ? quota1 : quota2);
             const uint quotaOfWanted = wanted == 0u ? fineQuota : (wanted == 1u ? quota1 : quota2);
             const bool pendingValid = gaussianLevelStatePendingValid(previous.word0);
@@ -498,10 +611,13 @@ kernel void gaussianPublishBudgetState(
     device GaussianBudgetState *readback [[buffer(gaussianBudgetReadbackIndex)]],
     const device GaussianBudgetDensityHistogram *histogram [[buffer(gaussianBudgetDensityHistogramIndex)]],
     device GaussianBudgetDensityHistogram *histogramReadback [[buffer(gaussianBudgetDensityReadbackIndex)]],
+    const device GaussianBudgetDensityHistogram *farHistogram [[buffer(gaussianBudgetFarDensityHistogramIndex)]],
+    device GaussianBudgetDensityHistogram *farHistogramReadback [[buffer(gaussianBudgetFarDensityReadbackIndex)]],
     uint index [[thread_position_in_grid]])
 {
     if (index < (uint)gaussianBudgetDensityTierCount) {
         histogramReadback->tiers[index] = histogram->tiers[index];
+        farHistogramReadback->tiers[index] = farHistogram->tiers[index];
     }
     if (index != 0u) return;
     *readback = *state;
@@ -509,4 +625,8 @@ kernel void gaussianPublishBudgetState(
     histogramReadback->fullDensity = histogram->fullDensity;
     histogramReadback->grant = histogram->grant;
     histogramReadback->visibleChunks = histogram->visibleChunks;
+    farHistogramReadback->targetDensity = farHistogram->targetDensity;
+    farHistogramReadback->fullDensity = farHistogram->fullDensity;
+    farHistogramReadback->grant = farHistogram->grant;
+    farHistogramReadback->visibleChunks = farHistogram->visibleChunks;
 }

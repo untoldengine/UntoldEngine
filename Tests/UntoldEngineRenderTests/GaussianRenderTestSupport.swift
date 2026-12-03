@@ -290,6 +290,13 @@ extension BaseRenderSetup {
         return try XCTUnwrap(GaussianSharedWorkingSet.shared.densityHistogram)
     }
 
+    /// The frame's persistent far priority band density histogram (issue #1423), allocated with
+    /// the shared set.
+    func farDensityHistogramBuffer() throws -> MTLBuffer {
+        XCTAssertTrue(GaussianSharedWorkingSet.shared.ensureCapacity(1, device: renderInfo.device))
+        return try XCTUnwrap(GaussianSharedWorkingSet.shared.farDensityHistogram)
+    }
+
     /// Encodes one chunk cull of `table` into slot 0 with `constants` — after zeroing the
     /// persistent histogram, so it holds this cull alone — and returns the record. An entity with
     /// coarse levels passes its `levels` and `levelConstants` (per-chunk-lod-tiers); with
@@ -306,11 +313,13 @@ extension BaseRenderSetup {
         let pipelines = try XCTUnwrap(GaussianChunkCullPipelineStates.current())
         let budgetState = try budgetStateBuffer()
         let densityHistogram = try densityHistogramBuffer()
+        let farDensityHistogram = try farDensityHistogramBuffer()
         densityHistogram.contents().storeBytes(of: GaussianBudgetDensityHistogram(), as: GaussianBudgetDensityHistogram.self)
+        farDensityHistogram.contents().storeBytes(of: GaussianBudgetDensityHistogram(), as: GaussianBudgetDensityHistogram.self)
         runSynchronously { commandBuffer in
             guard let encoder = commandBuffer.makeComputeCommandEncoder() else { return }
             if quotas {
-                encodeGaussianBudgetReset(encoder, pipelines: pipelines, budgetState: budgetState, densityHistogram: densityHistogram)
+                encodeGaussianBudgetReset(encoder, pipelines: pipelines, budgetState: budgetState, densityHistogram: densityHistogram, farDensityHistogram: farDensityHistogram)
             }
             _ = encodeGaussianChunkCull(
                 encoder,
@@ -320,6 +329,7 @@ extension BaseRenderSetup {
                 chunkSet: table.visibleChunkSets[0],
                 budgetState: budgetState,
                 densityHistogram: densityHistogram,
+                farDensityHistogram: farDensityHistogram,
                 constants: constants,
                 hzbTexture: textureResources.hzbDepthPyramid ?? textureResources.depthMap,
                 levels: levels,
@@ -333,7 +343,7 @@ extension BaseRenderSetup {
                     densityFloor: levelConstants.densityFloor,
                     tierShifts: (levelConstants.tierShift1, levelConstants.tierShift2)
                 )
-                encodeGaussianBudgetScale(encoder, pipelines: pipelines, budgetState: budgetState, densityHistogram: densityHistogram, constants: scale)
+                encodeGaussianBudgetScale(encoder, pipelines: pipelines, budgetState: budgetState, densityHistogram: densityHistogram, farDensityHistogram: farDensityHistogram, constants: scale)
                 encodeGaussianChunkQuotas(
                     encoder,
                     pipelines: pipelines,

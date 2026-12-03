@@ -320,11 +320,11 @@ final class GaussianScreenWeightedQuotaTest: BaseRenderSetup {
 
     /// The shared layouts the kernels and the readbacks depend on.
     func testLayoutsArePinned() {
-        XCTAssertEqual(MemoryLayout<GaussianChunkCullConstants>.stride, 208)
+        XCTAssertEqual(MemoryLayout<GaussianChunkCullConstants>.stride, 240)
         XCTAssertEqual(MemoryLayout<GaussianChunkCullConstants>.offset(of: \.hzbRateMapSizes), 192)
-        XCTAssertEqual(MemoryLayout<GaussianVisibleChunk>.stride, 16)
+        XCTAssertEqual(MemoryLayout<GaussianVisibleChunk>.stride, 20)
         XCTAssertEqual(MemoryLayout<GaussianBudgetState>.stride, 48)
-        XCTAssertEqual(MemoryLayout<GaussianBudgetScaleConstants>.stride, 48)
+        XCTAssertEqual(MemoryLayout<GaussianBudgetScaleConstants>.stride, 52)
         XCTAssertEqual(MemoryLayout<GaussianBudgetDensityTier>.stride, 32)
         XCTAssertEqual(MemoryLayout<GaussianBudgetDensityHistogram>.stride, 2064)
         XCTAssertEqual(MemoryLayout<GaussianVisibleChunk>.offset(of: \.screenArea), 12)

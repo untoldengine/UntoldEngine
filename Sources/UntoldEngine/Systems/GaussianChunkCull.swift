@@ -423,18 +423,21 @@ enum GaussianChunkCullMath {
     }
 
     /// The priority-band counterpart of `densityCap` (issue #1423): solves the near band's cap
-    /// against the whole `grant`, as if it alone must fit it — so it is never thinned by the far
-    /// band's demand — then solves the far band's cap against whatever `grant` the near band's
-    /// actual bounded grant leaves. A uniform cap (plain `densityCap` over the two histograms'
-    /// union) thins every visible chunk by the same factor once demand exceeds the budget; this
-    /// instead protects the near band and lets the far band absorb the whole shortfall.
+    /// against `nearPriorityShare × grant` — its ceiling, not the whole grant — then solves the
+    /// far band's cap against whatever `grant` the near band's actual bounded grant leaves. Near
+    /// is thinned, not unconditionally protected, once its own demand exceeds its share;
+    /// `grant − near's actual grant` is always at least `(1 − nearPriorityShare) × grant`, so far
+    /// is guaranteed that floor whatever near wants (`nearPriorityShare` 1.0 restores "near takes
+    /// the whole grant first, far gets what's left, possibly nothing").
     static func densityCap(
         near: GaussianBudgetDensityHistogram,
         far: GaussianBudgetDensityHistogram,
-        grant: UInt32
+        grant: UInt32,
+        nearPriorityShare: Float = GaussianPagingPolicy.nearPriorityShareInEffect
     ) -> (near: Float, far: Float) {
         let nearRequested = near.requestedSplats
-        let nearCap = densityCap(histogram: near, grant: grant, fits: nearRequested <= grant)
+        let nearGrant = UInt32(max(0, min(Float(UInt32.max), max(0, nearPriorityShare) * Float(grant))))
+        let nearCap = densityCap(histogram: near, grant: nearGrant, fits: nearRequested <= nearGrant)
         let nearGranted: Float = if nearCap.isInfinite {
             Float(nearRequested)
         } else {
@@ -444,6 +447,22 @@ enum GaussianChunkCullMath {
         let farGrant: UInt32 = farGrantFloat > 0 ? UInt32(farGrantFloat) : 0
         let farCap = densityCap(histogram: far, grant: farGrant, fits: far.requestedSplats <= farGrant)
         return (nearCap, farCap)
+    }
+
+    /// CPU mirror of `gaussianMixedQuota` (issue #1423): a chunk's quota at its priority band
+    /// weight `t` — `mix` of what the two bands' caps would each grant it (`quota(densityCap:
+    /// splatCount:screenArea:)`, already finite even when a cap is `.infinity`), not a blend of
+    /// the caps themselves. Blending the caps directly is NaN-prone (`.infinity * 0` is NaN, not
+    /// 0) and any finite fallback for that case creates a hard step in the quota exactly where
+    /// the fallback switches sides — which reads as a chunk flickering on and off as `t`, or a
+    /// cap's own finite/infinite hysteresis state, crosses that point. Blending two already-
+    /// finite quotas has no such discontinuity.
+    static func mixedQuota(nearCap: Float, farCap: Float, screenArea: Float, splatCount: UInt32, t: Float) -> UInt32 {
+        if t <= 0 { return quota(densityCap: nearCap, splatCount: splatCount, screenArea: screenArea) }
+        if t >= 1 { return quota(densityCap: farCap, splatCount: splatCount, screenArea: screenArea) }
+        let nearQuota = Float(quota(densityCap: nearCap, splatCount: splatCount, screenArea: screenArea))
+        let farQuota = Float(quota(densityCap: farCap, splatCount: splatCount, screenArea: screenArea))
+        return UInt32(max(0, (nearQuota + (farQuota - nearQuota) * t).rounded()))
     }
 
     /// The density cap applied after the hysteresis: the target when it is at or below the
@@ -920,7 +939,7 @@ func makeGaussianVisibleChunkSet(visibleChunks: UInt32, visibleSplats: UInt32) -
 func allocateGaussianVisibleChunkBuffers(for table: GaussianChunkTable, entriesPerChunk: Int? = nil) -> GaussianChunkTable? {
     guard let device = renderInfo.device else { return nil }
     let entries: [GaussianVisibleChunk] = table.index.chunks.enumerated().map { index, chunk in
-        GaussianVisibleChunk(chunkIndex: UInt32(index), splatCount: chunk.splatCount, quota: chunk.splatCount, screenArea: Float(chunk.splatCount))
+        GaussianVisibleChunk(chunkIndex: UInt32(index), splatCount: chunk.splatCount, quota: chunk.splatCount, screenArea: Float(chunk.splatCount), bandWeight: 0)
     }
     let splatTotal = entries.reduce(UInt32(0)) { $0 &+ $1.splatCount }
     // Two entries per chunk for an entity with coarse levels (the incoming window and, while a
@@ -1043,8 +1062,14 @@ func gaussianChunkCullConstants(
     hzbValid: Bool,
     forceAllVisible: Bool = GaussianDebugOptions.shared.disableChunkCull,
     uniformQuotas: Bool,
-    paged: UInt32 = 0
+    paged: UInt32 = 0,
+    cameraPositionWorld: simd_float3 = .zero
 ) -> GaussianChunkCullConstants {
+    // Chunk AABBs are stored in this entity's local (splat) space; the kernel's near/far test
+    // (issue #1423) needs the camera in that same space, not world space, or a rotated or
+    // translated entity's chunks would compare against the wrong point entirely.
+    let cameraPositionLocal4 = simd_inverse(modelMatrix) * simd_float4(cameraPositionWorld, 1)
+    let cameraPositionLocal = simd_float3(cameraPositionLocal4.x, cameraPositionLocal4.y, cameraPositionLocal4.z)
     let views = gaussianChunkCullViewProjections(modelMatrix: modelMatrix, viewMatrix: viewMatrix)
     var constants = GaussianChunkCullConstants()
     constants.viewProjection0 = views.first
@@ -1063,6 +1088,10 @@ func gaussianChunkCullConstants(
     constants.forceAllVisible = forceAllVisible ? 1 : 0
     constants.uniformQuotas = uniformQuotas ? 1 : 0
     constants.paged = paged
+    constants.cameraPositionLocal = cameraPositionLocal
+    constants.nearPriorityDistance = GaussianPagingPolicy.nearPriorityDistanceInEffect
+    constants.distancePrioritizedBudget = GaussianPagingPolicy.distancePrioritizedBudget ? 1 : 0
+    constants.priorityTransitionWidth = GaussianPagingPolicy.priorityTransitionWidthInEffect
     return constants
 }
 
@@ -1181,6 +1210,7 @@ func encodeGaussianChunkCull(
     chunkSet: MTLBuffer,
     budgetState: MTLBuffer,
     densityHistogram: MTLBuffer,
+    farDensityHistogram: MTLBuffer,
     constants: GaussianChunkCullConstants,
     hzbTexture: MTLTexture?,
     residency: MTLBuffer? = nil,
@@ -1201,6 +1231,7 @@ func encodeGaussianChunkCull(
         chunkSet: chunkSet,
         budgetState: budgetState,
         densityHistogram: densityHistogram,
+        farDensityHistogram: farDensityHistogram,
         constants: constants,
         hzbTexture: hzbTexture,
         residency: residency,
@@ -1233,6 +1264,7 @@ private func encodeGaussianChunkCullDispatch(
     chunkSet: MTLBuffer,
     budgetState: MTLBuffer?,
     densityHistogram: MTLBuffer,
+    farDensityHistogram: MTLBuffer,
     constants: GaussianChunkCullConstants,
     hzbTexture: MTLTexture?,
     residency: MTLBuffer?,
@@ -1269,6 +1301,9 @@ private func encodeGaussianChunkCullDispatch(
     }
     // The histogram's tiers as atomic words: 8t the splats, 8t + 1 the scaled area, 8t + 2 … 8t + 4 the level words.
     encoder.setBuffer(densityHistogram, offset: 0, index: Int(gaussianChunkCullDensityHistogramIndex.rawValue))
+    // The far priority band's histogram (issue #1423); a chunk bins into it instead when
+    // constants.distancePrioritizedBudget != 0 and it lies beyond constants.nearPriorityDistance.
+    encoder.setBuffer(farDensityHistogram, offset: 0, index: Int(gaussianChunkCullFarDensityHistogramIndex.rawValue))
     // Paged entities only; the kernel never reads these with paged == 0.
     encoder.setBuffer(residency ?? chunkTable.constantsBuffer, offset: 0, index: Int(gaussianChunkCullResidencyIndex.rawValue))
     encoder.setBuffer(demand ?? chunkTable.constantsBuffer, offset: 0, index: Int(gaussianChunkCullDemandIndex.rawValue))
@@ -1323,6 +1358,8 @@ func encodeGaussianChunkDemand(
         chunkSet: chunkSet,
         budgetState: nil,
         densityHistogram: densityHistogram,
+        // paged == 2 returns before any histogram write; the near buffer stands in, never read.
+        farDensityHistogram: densityHistogram,
         constants: constants,
         hzbTexture: hzbTexture,
         residency: nil,
@@ -1397,6 +1434,8 @@ func gaussianBudgetScaleConstants(
     constants.densityFloor = densityFloor
     constants.tierShift1 = tierShifts.0
     constants.tierShift2 = tierShifts.1
+    constants.distancePrioritizedBudget = GaussianPagingPolicy.distancePrioritizedBudget ? 1 : 0
+    constants.nearPriorityShare = GaussianPagingPolicy.nearPriorityShareInEffect
     return constants
 }
 
@@ -1405,10 +1444,11 @@ private let gaussianDensityHistogramThreadgroup = MTLSizeMake(gaussianDensityTie
 
 /// Zeroes the frame's request, reservation and grant counters and the density histogram, before
 /// any entity's cull. One dispatch of one threadgroup, a thread per tier.
-func encodeGaussianBudgetReset(_ encoder: MTLComputeCommandEncoder, pipelines: GaussianChunkCullPipelineStates, budgetState: MTLBuffer, densityHistogram: MTLBuffer) {
+func encodeGaussianBudgetReset(_ encoder: MTLComputeCommandEncoder, pipelines: GaussianChunkCullPipelineStates, budgetState: MTLBuffer, densityHistogram: MTLBuffer, farDensityHistogram: MTLBuffer) {
     encoder.setComputePipelineState(pipelines.resetBudget)
     encoder.setBuffer(budgetState, offset: 0, index: Int(gaussianBudgetStateIndex.rawValue))
     encoder.setBuffer(densityHistogram, offset: 0, index: Int(gaussianBudgetDensityHistogramIndex.rawValue))
+    encoder.setBuffer(farDensityHistogram, offset: 0, index: Int(gaussianBudgetFarDensityHistogramIndex.rawValue))
     encoder.dispatchThreadgroups(MTLSizeMake(1, 1, 1), threadsPerThreadgroup: gaussianDensityHistogramThreadgroup)
 }
 
@@ -1424,12 +1464,13 @@ func encodeGaussianBudgetReserve(_ encoder: MTLComputeCommandEncoder, pipelines:
 
 /// Turns the frame's request into its scale and, from the histogram, its density cap, after
 /// every entity's chunk cull. One dispatch.
-func encodeGaussianBudgetScale(_ encoder: MTLComputeCommandEncoder, pipelines: GaussianChunkCullPipelineStates, budgetState: MTLBuffer, densityHistogram: MTLBuffer, constants: GaussianBudgetScaleConstants) {
+func encodeGaussianBudgetScale(_ encoder: MTLComputeCommandEncoder, pipelines: GaussianChunkCullPipelineStates, budgetState: MTLBuffer, densityHistogram: MTLBuffer, farDensityHistogram: MTLBuffer, constants: GaussianBudgetScaleConstants) {
     var constants = constants
     encoder.setComputePipelineState(pipelines.budgetScale)
     encoder.setBuffer(budgetState, offset: 0, index: Int(gaussianBudgetStateIndex.rawValue))
     encoder.setBytes(&constants, length: MemoryLayout<GaussianBudgetScaleConstants>.stride, index: Int(gaussianBudgetScaleConstantsIndex.rawValue))
     encoder.setBuffer(densityHistogram, offset: 0, index: Int(gaussianBudgetDensityHistogramIndex.rawValue))
+    encoder.setBuffer(farDensityHistogram, offset: 0, index: Int(gaussianBudgetFarDensityHistogramIndex.rawValue))
     encoder.dispatchThreadgroups(MTLSizeMake(1, 1, 1), threadsPerThreadgroup: MTLSizeMake(1, 1, 1))
 }
 
@@ -1479,13 +1520,17 @@ func encodeGaussianBudgetPublish(
     budgetState: MTLBuffer,
     readback: MTLBuffer,
     densityHistogram: MTLBuffer,
-    densityReadback: MTLBuffer
+    densityReadback: MTLBuffer,
+    farDensityHistogram: MTLBuffer,
+    farDensityReadback: MTLBuffer
 ) {
     encoder.setComputePipelineState(pipelines.publishBudget)
     encoder.setBuffer(budgetState, offset: 0, index: Int(gaussianBudgetStateIndex.rawValue))
     encoder.setBuffer(readback, offset: 0, index: Int(gaussianBudgetReadbackIndex.rawValue))
     encoder.setBuffer(densityHistogram, offset: 0, index: Int(gaussianBudgetDensityHistogramIndex.rawValue))
     encoder.setBuffer(densityReadback, offset: 0, index: Int(gaussianBudgetDensityReadbackIndex.rawValue))
+    encoder.setBuffer(farDensityHistogram, offset: 0, index: Int(gaussianBudgetFarDensityHistogramIndex.rawValue))
+    encoder.setBuffer(farDensityReadback, offset: 0, index: Int(gaussianBudgetFarDensityReadbackIndex.rawValue))
     encoder.dispatchThreadgroups(MTLSizeMake(1, 1, 1), threadsPerThreadgroup: gaussianDensityHistogramThreadgroup)
 }
 

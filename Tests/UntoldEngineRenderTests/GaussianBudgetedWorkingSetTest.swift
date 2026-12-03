@@ -802,9 +802,9 @@ final class GaussianBudgetedWorkingSetTest: BaseRenderSetup {
     /// The shared set's bytes that do not scale with the budget: visible sets, entity constants,
     /// budget state and density histogram (each with its per-slot readbacks).
     private func fixedWorkingSetBytes() -> Int {
-        maxInFlightCommandBuffers * (MemoryLayout<GaussianVisibleSet>.stride + MemoryLayout<GaussianBudgetState>.stride + MemoryLayout<GaussianBudgetDensityHistogram>.stride)
+        maxInFlightCommandBuffers * (MemoryLayout<GaussianVisibleSet>.stride + MemoryLayout<GaussianBudgetState>.stride + 2 * MemoryLayout<GaussianBudgetDensityHistogram>.stride)
             + MemoryLayout<GaussianBudgetState>.stride
-            + MemoryLayout<GaussianBudgetDensityHistogram>.stride
+            + 2 * MemoryLayout<GaussianBudgetDensityHistogram>.stride
             + totalPerMeshUniformBuffers() * MemoryLayout<GaussianEntityDrawConstants>.stride * Int(gaussianMaxEntitiesPerFrame)
     }
 
