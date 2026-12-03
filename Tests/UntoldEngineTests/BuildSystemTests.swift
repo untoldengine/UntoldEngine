@@ -651,8 +651,8 @@ final class BuildSystemTests: XCTestCase {
                       "iOS AR GameViewController should implement ARSessionDelegate")
         XCTAssertTrue(gameViewControllerContent.contains("import UntoldEngineAR"),
                       "iOS AR GameViewController should import UntoldEngineAR")
-        XCTAssertFalse(gameViewControllerContent.contains("import UntoldEngine\n"),
-                       "iOS AR GameViewController should NOT import UntoldEngine standalone (it's in GameScene)")
+        XCTAssertTrue(gameViewControllerContent.contains("import UntoldEngine\n"),
+                      "iOS AR GameViewController should import UntoldEngine (needed for Logger and other symbols)")
         XCTAssertTrue(gameViewControllerContent.contains("UntoldEngineAR"),
                       "iOS AR GameViewController should use UntoldEngineAR class")
         XCTAssertTrue(gameViewControllerContent.contains("var arSession: ARSession!"),
