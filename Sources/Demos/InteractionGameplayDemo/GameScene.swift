@@ -42,6 +42,8 @@
         private var wasLeftMousePressed = false
         private var isDraggingGizmo = false
         private var wasSpacePressed = false
+        private var wasTabPressed = false
+        private var gizmoMode: GizmoMode = .translate
 
         init() {
             configureDemoEngine(assetBasePath: demoResourcesURL(), registerKeyboard: true, registerMouse: true)
@@ -111,6 +113,15 @@
             if gameMode == false {
                 applyPendingGizmoDragUpdate()
                 handleGizmoInput()
+
+                // Tab cycles the gizmo tool (translate -> rotate -> scale) while an
+                // entity is selected, so rotate/scale are reachable from the keyboard.
+                if input.tabPressed, !wasTabPressed, activeEntity != .invalid {
+                    gizmoMode = nextGizmoMode(after: gizmoMode)
+                    createGizmo(mode: gizmoMode)
+                }
+                wasTabPressed = input.tabPressed
+
                 return
             }
 
@@ -158,10 +169,20 @@
 
             if let hit = pickEntity(rayOrigin: ray.origin, rayDirection: ray.direction, options: ScenePickOptions()) {
                 activeEntity = hit.entityId
-                createGizmo(mode: .translate)
+                gizmoMode = .translate
+                createGizmo(mode: gizmoMode)
             } else {
                 activeEntity = .invalid
                 removeGizmo()
+            }
+        }
+
+        /// Translate -> rotate -> scale -> translate, for the Tab-key tool cycle.
+        private func nextGizmoMode(after mode: GizmoMode) -> GizmoMode {
+            switch mode {
+            case .translate: return .rotate
+            case .rotate: return .scale
+            case .scale: return .translate
             }
         }
 

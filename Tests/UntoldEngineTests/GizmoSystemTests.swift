@@ -555,6 +555,37 @@ final class GizmoSystemTests: XCTestCase {
         XCTAssertEqual(getPosition(entityId: parentEntityIdGizmo), SIMD3<Float>(2, 0, 0))
     }
 
+    /// Regression test: `beginGizmoDrag`/`updateGizmoDrag` used to discard `.rotate`
+    /// drags entirely (the ray→angle path was never wired in), so a rotate handle
+    /// never turned the entity even though the documented drag lifecycle implies it
+    /// works uniformly across translate/rotate/scale.
+    func test_axisGizmoDrag_rotatesFromCurrentRayConstraint() {
+        let active = makeEntity(name: "RotatedBox", pos: .zero)
+        activeEntity = active
+        createGizmo(mode: .rotate)
+
+        let yHandle = findGizmoHandle(mode: .rotate, axis: .y)
+        guard yHandle != .invalid else {
+            XCTFail("Expected y-axis rotate handle.")
+            return
+        }
+
+        activeHitGizmoEntity = yHandle
+        // A ray through (1, 0, 0) on the rotation plane...
+        beginGizmoDrag(
+            ray: GizmoDragRay(origin: SIMD3<Float>(1, 5, 0), direction: SIMD3<Float>(0, -1, 0))
+        )
+        // ...dragged to a ray through (0, 0, 1): a quarter turn about Y.
+        updateGizmoDrag(
+            ray: GizmoDragRay(origin: SIMD3<Float>(0, 5, 1), direction: SIMD3<Float>(0, -1, 0))
+        )
+
+        let expected = simd_quatf(angle: -Float.pi / 2, axis: SIMD3<Float>(0, 1, 0))
+        let actual = getRotationQuaternion(entityId: active)
+        XCTAssertEqual(actual.real, expected.real, accuracy: 0.001)
+        assertNearlyEqual(actual.imag, expected.imag, accuracy: 0.001)
+    }
+
     func test_axisGizmoDrag_translationTracksAbsoluteAxisPositionForAllAxes() {
         let axes: [TransformAxis] = [.x, .y, .z]
 
