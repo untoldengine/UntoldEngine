@@ -168,6 +168,22 @@ final class CameraTests: XCTestCase {
         XCTAssertEqual(cameraComponent.localPosition.z, -1.0, accuracy: 0.1)
     }
 
+    /// Regression test: `getCameraEye` used to return `CameraComponent.eye`, a field only
+    /// ever written by `cameraLookAt`. The WASD fly path (`moveCameraWithInput` ->
+    /// `moveCameraBy`/`moveCameraTo` -> `translateBy`/`translateTo`) updates the camera's
+    /// real position but never touched `.eye`, so `getCameraEye` kept returning the
+    /// pre-move position forever — wrong for any caller using it as a picking-ray origin,
+    /// even though the camera had visually moved (rendering reads `.localPosition`).
+    func testGetCameraEyeTracksPositionAfterWASDMovement() {
+        cameraLookAt(entityId: camera, eye: simd_float3(0, 0, 10), target: .zero, up: simd_float3(0, 1, 0))
+        XCTAssertEqual(getCameraEye(entityId: camera), simd_float3(0, 0, 10))
+
+        moveCameraWithInput(entityId: camera, input: (w: true, a: false, s: false, d: false, q: false, e: false), speed: 1, deltaTime: 1)
+
+        XCTAssertEqual(getCameraEye(entityId: camera), getCameraPosition(entityId: camera))
+        XCTAssertNotEqual(getCameraEye(entityId: camera), simd_float3(0, 0, 10))
+    }
+
     func testGetMainCamera() {
         XCTAssertEqual(findGameCamera(), camera, "Could not find Main camera")
     }

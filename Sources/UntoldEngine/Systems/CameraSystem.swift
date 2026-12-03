@@ -222,13 +222,19 @@ public func cameraLookAt(entityId: EntityID, eye: simd_float3, target: simd_floa
     applyCameraLocalTransform(entityId: entityId, position: eye, rotation: simd_normalize(q1))
 }
 
+/// The camera's current world position. Reads `localPosition` (the same ground truth
+/// `getCameraPosition` uses), not the `eye` bookkeeping field `cameraLookAt` writes —
+/// `eye` is only ever updated by `cameraLookAt`-family calls (orbit/pan/zoom/look), so a
+/// camera moved by `moveCameraWithInput`/`moveCameraBy`/`moveCameraTo` (the WASD fly path,
+/// built on `translateBy`/`translateTo`) would otherwise leave `eye` stale indefinitely
+/// while the camera's actual rendered position keeps moving.
 public func getCameraEye(entityId: EntityID) -> simd_float3 {
     guard let cameraComponent = scene.get(component: CameraComponent.self, for: entityId) else {
         handleError(.noActiveCamera)
         return .zero
     }
 
-    return cameraComponent.eye
+    return cameraComponent.localPosition
 }
 
 public func getCameraUp(entityId: EntityID) -> simd_float3 {
