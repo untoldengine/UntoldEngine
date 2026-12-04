@@ -335,6 +335,62 @@ target and full densities, the grant and the visible chunk count) or the
 targetScale=… density=… targetDensity=… visibleChunks=… fill=…`, `LogCategory.gaussian`;
 `fill` is the quota sum over the grant).
 
+### Distance-prioritized budget (near/far priority bands)
+
+The density-cap solve above picks one cap `d` for the whole frame: a budget shortfall thins
+every visible chunk by the same proportional amount, near or far. For a scene whose nearest
+tier alone exceeds the working set — a `.ply` capture with a few million splats against
+visionOS's 1,000,000-splat budget, for instance — this reads as the entire frame looking
+uniformly sparse rather than staying dense close to the camera and thinning only in the
+distance. `GaussianPagingPolicy.distancePrioritizedBudget` (`Bool`, off by default) splits the
+solve into two bands instead:
+
+- **`nearPriorityDistance`** (`Float`, default 10.0 world units; override with
+  `nearPriorityDistanceOverride`) is the local-space distance from the camera under which a
+  chunk is fully "near." The default is a placeholder — it has to be set to a figure that
+  matches the asset's own scale (a raw photogrammetry/SfM capture is routinely hundreds of
+  units across, not metres), or the split does nothing: everything lands in one band and the
+  solve is identical to the single-cap behaviour above.
+- **`priorityTransitionWidth`** (`Float`, default 0.0; override with
+  `priorityTransitionWidthOverride`) is the additional distance, starting at
+  `nearPriorityDistance`, over which a chunk's priority smoothsteps from fully near (weight 0)
+  to fully far (weight 1), instead of snapping at `nearPriorityDistance` itself. 0 reproduces
+  the hard cutoff exactly (the smoothstep's two edges coincide); a chunk's weight is computed
+  from its own box centre (the same point with or without the splat-scale padding, since the
+  padding is symmetric) against the camera's position carried into the entity's local
+  space (the inverse of its model matrix), so a rotated or translated entity's chunks compare
+  against the camera's true position rather than silently comparing local chunk coordinates to
+  a world-space point.
+- **`nearPriorityShare`** (`Float`, default 0.85; override with `nearPriorityShareOverride`) is
+  the near band's ceiling as a fraction of the room: the near band is solved against
+  `nearPriorityShare × room`, not the whole room, so the far band is guaranteed at least
+  `(1 − nearPriorityShare)` of the room whatever near wants. Near is thinned, not
+  unconditionally protected, once its own demand exceeds its share — a value of 1.0 restores
+  "near takes the whole room first, far gets what's left, possibly nothing," which was found in
+  practice to starve the far band to exactly zero (chunks disappearing outright, not thinning)
+  whenever the near band alone saturated the budget.
+
+A chunk's actual quota blends what the two bands' own caps would grant it,
+`mix(nearQuota, farQuota, weight)`, not a blend of the caps themselves: a density cap can be
+`+inf` (a band drawing everything whole), and blending two caps directly is NaN-prone in that
+case (`+inf × 0` is NaN, not 0) — any finite fallback for it creates a hard step in the
+resulting quota exactly where the fallback switches sides, which showed up as chunks visibly
+flickering on and off as the camera moved. Blending two already-finite quotas has no such
+discontinuity. A chunk's discrete coarse-level pick (see "Per-chunk coarse levels" above) still
+resolves to one band's cap outright — "70 % fine, 30 % coarse" has no meaning — but the level's
+*quota* once picked is blended the same way, so the far band's chunks naturally lean on their
+baked coarse levels (merged, lower-density splats) under pressure rather than only ever
+thinning their fine records.
+
+`gaussianBudgetSnapshot() -> GaussianBudgetSnapshot?` reads the last completed frame's shared
+budget state for diagnosing whether, and how much, a scene is actually being thinned:
+`requestedSplats` vs. `quotaSplats` (equal when nothing was cut), `densityCap`/`farDensityCap`
+(the near and far bands' caps, `+inf` when a band draws everything whole), `scale`, `budget`,
+`reservedSplats`, and `coarseChunks`/`coarseSplats` (incoming entries drawn at a coarse level
+this frame, and their quota sum — 0/0 if no loaded entity has coarse levels baked in, or the
+level rule never picked one at the frame's caps). `nil` before any chunked entity has completed
+a frame.
+
 ### Cost and switches
 
 | Resident per splat | `.untoldgs` (chunked) | `.ply` / CPU-decoded (whole buffer) |

@@ -6250,6 +6250,12 @@ public struct GaussianBudgetSnapshot: Equatable, Sendable {
     public var scale: Float
     public var densityCap: Float
     public var farDensityCap: Float
+    /// Incoming entries drawn at a coarse level this frame (any entity with per-chunk coarse
+    /// levels loaded), and their quota sum — 0/0 whenever no chunk anywhere drew coarse, whether
+    /// because no loaded entity has coarse levels baked in or because the level rule never
+    /// picked one at the frame's density caps.
+    public var coarseChunks: Int
+    public var coarseSplats: Int
 }
 
 public func gaussianBudgetSnapshot() -> GaussianBudgetSnapshot? {
@@ -6263,7 +6269,9 @@ public func gaussianBudgetSnapshot() -> GaussianBudgetSnapshot? {
         budget: Int(state.budget),
         scale: state.scale,
         densityCap: state.densityCap,
-        farDensityCap: state.farDensityCap
+        farDensityCap: state.farDensityCap,
+        coarseChunks: Int(state.coarseChunks),
+        coarseSplats: Int(state.coarseSplats)
     )
 }
 
