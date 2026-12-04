@@ -187,6 +187,7 @@ kernel void gaussianChunkCull(
     device atomic_uint *visibleChunkTotal [[buffer(gaussianChunkCullChunkTotalIndex)]],
     device atomic_uint *transitionSplats [[buffer(gaussianChunkCullBudgetStateIndex)]],
     device atomic_uint *densityHistogram [[buffer(gaussianChunkCullDensityHistogramIndex)]],
+    device atomic_uint *farDensityHistogram [[buffer(gaussianChunkCullFarDensityHistogramIndex)]],
     const device GaussianChunkResidency *residency [[buffer(gaussianChunkCullResidencyIndex)]],
     device uint *demand [[buffer(gaussianChunkCullDemandIndex)]],
     const device GaussianChunkDecodeConstants *coarseTable [[buffer(gaussianChunkCullCoarseTableIndex)]],
@@ -271,23 +272,60 @@ kernel void gaussianChunkCull(
     const uint finestCoarse = ((available & 2u) != 0u) ? m1 : (((available & 4u) != 0u) ? m2 : 0u);
     const uint listed = max(drawable, finestCoarse);
 
+    // The priority band weight (issue #1423): 0 (pure near) to 1 (pure far), smoothstepped over
+    // priorityTransitionWidth starting at nearPriorityDistance from the chunk's centre (the box
+    // before padding, same point either way since the pad is symmetric) to the frame's camera —
+    // both in this entity's local space, since the chunk's box is local and cameraPositionLocal
+    // is the camera already carried through the inverse of the entity's model matrix
+    // (gaussianChunkCullConstants, Swift side), so a rotated or translated entity's chunks
+    // compare against the camera's true position rather than silently comparing local chunk
+    // coordinates to a world-space point. Off (distancePrioritizedBudget == 0) every chunk's
+    // weight is 0, so the far histogram stays empty and the near solve below is exactly today's
+    // single global one; priorityTransitionWidth == 0 degenerates the smoothstep to a hard step
+    // at nearPriorityDistance (its two edges coincide).
+    const float3 chunkCenter = 0.5f * (boxMin + boxMax);
+    const float priorityDistance = distance(chunkCenter, params.cameraPositionLocal);
+    const float bandWeight = params.distancePrioritizedBudget != 0u
+        ? smoothstep(params.nearPriorityDistance, params.nearPriorityDistance + params.priorityTransitionWidth, priorityDistance)
+        : 0.0f;
+    const float nearWeight = 1.0f - bandWeight;
+
     const uint slot = atomic_fetch_add_explicit(visibleChunkTotal, 1u, memory_order_relaxed);
     atomic_fetch_add_explicit(visibleSplatTotal, listed, memory_order_relaxed);
     const uint tier = gaussianDensityTier((levels ? (float)chunk.splatCount : (float)drawable) / area);
     const uint scaledArea = (uint)ceil(area * gaussianDensityTierFloor(tier));
-    atomic_fetch_add_explicit(&densityHistogram[8u * tier], listed, memory_order_relaxed);
-    atomic_fetch_add_explicit(&densityHistogram[8u * tier + 1u], scaledArea, memory_order_relaxed);
+    // Splits this chunk's histogram contribution between the near and far bands by its weight —
+    // a continuous blend rather than binning the whole chunk into one histogram or the other, so
+    // a chunk in the transition zone pulls both caps toward it proportionally. Rounded to the
+    // nearest atomic uint; the bounded rounding error does not accumulate (the histogram resets
+    // every frame).
+    const uint nearListed = (uint)round(nearWeight * (float)listed);
+    const uint farListed = listed - nearListed;
+    const uint nearScaledArea = (uint)round(nearWeight * (float)scaledArea);
+    const uint farScaledArea = scaledArea - nearScaledArea;
+    atomic_fetch_add_explicit(&densityHistogram[8u * tier], nearListed, memory_order_relaxed);
+    atomic_fetch_add_explicit(&densityHistogram[8u * tier + 1u], nearScaledArea, memory_order_relaxed);
+    atomic_fetch_add_explicit(&farDensityHistogram[8u * tier], farListed, memory_order_relaxed);
+    atomic_fetch_add_explicit(&farDensityHistogram[8u * tier + 1u], farScaledArea, memory_order_relaxed);
     if (levels && (available & 6u) != 0u) {
-        atomic_fetch_add_explicit(&densityHistogram[8u * tier + 2u], finestCoarse, memory_order_relaxed);
-        atomic_fetch_add_explicit(&densityHistogram[8u * tier + 3u], ((available & 4u) != 0u) ? m2 : m1, memory_order_relaxed);
-        atomic_fetch_add_explicit(&densityHistogram[8u * tier + 4u], listed, memory_order_relaxed);
-        atomic_fetch_add_explicit(&densityHistogram[8u * tier + 5u], scaledArea, memory_order_relaxed);
+        const uint nearFinestCoarse = (uint)round(nearWeight * (float)finestCoarse);
+        const uint coarse2Source = ((available & 4u) != 0u) ? m2 : m1;
+        const uint nearCoarse2Source = (uint)round(nearWeight * (float)coarse2Source);
+        atomic_fetch_add_explicit(&densityHistogram[8u * tier + 2u], nearFinestCoarse, memory_order_relaxed);
+        atomic_fetch_add_explicit(&densityHistogram[8u * tier + 3u], nearCoarse2Source, memory_order_relaxed);
+        atomic_fetch_add_explicit(&densityHistogram[8u * tier + 4u], nearListed, memory_order_relaxed);
+        atomic_fetch_add_explicit(&densityHistogram[8u * tier + 5u], nearScaledArea, memory_order_relaxed);
+        atomic_fetch_add_explicit(&farDensityHistogram[8u * tier + 2u], finestCoarse - nearFinestCoarse, memory_order_relaxed);
+        atomic_fetch_add_explicit(&farDensityHistogram[8u * tier + 3u], coarse2Source - nearCoarse2Source, memory_order_relaxed);
+        atomic_fetch_add_explicit(&farDensityHistogram[8u * tier + 4u], farListed, memory_order_relaxed);
+        atomic_fetch_add_explicit(&farDensityHistogram[8u * tier + 5u], farScaledArea, memory_order_relaxed);
     }
     GaussianVisibleChunk entry;
     entry.chunkIndex = levels ? (chunkIndex | (gaussianLevelStateLevel(state.word0) << kGaussianVisibleChunkLevelShift)) : chunkIndex;
     entry.splatCount = listed;
     entry.quota = listed;   // gaussianComputeChunkQuotas lowers it when the frame is over budget
     entry.screenArea = params.uniformQuotas != 0u ? (float)listed : area;
+    entry.bandWeight = bandWeight;
     visibleChunks[slot] = entry;
     if (!levels) return;
 
@@ -323,6 +361,7 @@ kernel void gaussianChunkCull(
     outgoing.splatCount = out;
     outgoing.quota = out;
     outgoing.screenArea = area;
+    outgoing.bandWeight = bandWeight;
     visibleChunks[outSlot] = outgoing;
 }
 

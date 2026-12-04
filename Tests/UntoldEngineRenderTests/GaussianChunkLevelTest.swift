@@ -1884,18 +1884,18 @@ final class GaussianChunkLevelTest: BaseRenderSetup {
     // MARK: - 15: layouts
 
     func testLayoutsArePinned() {
-        XCTAssertEqual(MemoryLayout<GaussianVisibleChunk>.stride, 16)
+        XCTAssertEqual(MemoryLayout<GaussianVisibleChunk>.stride, 20)
         XCTAssertEqual(MemoryLayout<GaussianChunkResidency>.stride, 16)
         XCTAssertEqual(MemoryLayout<GaussianChunkResidency>.offset(of: \.coarseAvailable), 12)
         XCTAssertEqual(MemoryLayout<GaussianChunkPagingConstants>.stride, 32)
-        XCTAssertEqual(MemoryLayout<GaussianChunkCullConstants>.stride, 208)
+        XCTAssertEqual(MemoryLayout<GaussianChunkCullConstants>.stride, 240)
         XCTAssertEqual(MemoryLayout<GaussianChunkDecodeConstants>.stride, 48)
         XCTAssertEqual(MemoryLayout<GaussianWorkingSetSplat>.stride, 64)
         XCTAssertEqual(MemoryLayout<GaussianBudgetState>.stride, 48)
         XCTAssertEqual(MemoryLayout<GaussianBudgetState>.offset(of: \.transitionSplats), 32)
         XCTAssertEqual(MemoryLayout<GaussianBudgetState>.offset(of: \.coarseChunks), 36)
         XCTAssertEqual(MemoryLayout<GaussianBudgetState>.offset(of: \.coarseSplats), 40)
-        XCTAssertEqual(MemoryLayout<GaussianBudgetScaleConstants>.stride, 48)
+        XCTAssertEqual(MemoryLayout<GaussianBudgetScaleConstants>.stride, 52)
         XCTAssertEqual(MemoryLayout<GaussianBudgetScaleConstants>.offset(of: \.densityFloor), 32)
         XCTAssertEqual(MemoryLayout<GaussianBudgetScaleConstants>.offset(of: \.tierShift1), 36)
         XCTAssertEqual(MemoryLayout<GaussianBudgetScaleConstants>.offset(of: \.tierShift2), 40)

@@ -61,6 +61,30 @@ public enum GaussianPagingPolicy {
     /// none. The coarse records live outside the pool, in their own buffer charged to the ledger.
     public static let coarseBudgetFraction = 0.2
 
+    /// The default camera distance, in world units, under which a chunk falls in the near
+    /// priority band of the distance-prioritized budget solve (issue #1423): scene-scale
+    /// dependent (see `maxDistances` examples in docs/API/UsingGaussianSystem.md, 5–25 units for
+    /// a small asset), so most scenes should set `nearPriorityDistanceOverride` to a figure that
+    /// matches their own content rather than rely on this default.
+    public static let nearPriorityDistance: Float = 10.0
+
+    /// The near band's ceiling as a fraction of the room, when `distancePrioritizedBudget` is on
+    /// (issue #1423): near's bisection is solved against `nearPriorityShare × room` rather than
+    /// the whole room, so `room − near's actual grant` — the far band's room — is always at
+    /// least `(1 − nearPriorityShare) × room`, whatever near wants. Near is thinned, not
+    /// unconditionally protected, once its own demand exceeds its share; a value of 1.0 restores
+    /// the original "near takes the whole room first, far gets what's left, possibly nothing"
+    /// behavior.
+    public static let nearPriorityShare: Float = 0.85
+
+    /// The local-space distance, starting at `nearPriorityDistance`, over which a chunk's
+    /// priority band weight smoothsteps from 0 (pure near) to 1 (pure far), instead of the
+    /// weight snapping at `nearPriorityDistance` itself. 0 reproduces that hard cutoff exactly
+    /// (smoothstep's two edges coincide). Scene-scale dependent like `nearPriorityDistance`
+    /// itself — most scenes should set `priorityTransitionWidthOverride` alongside
+    /// `nearPriorityDistanceOverride`.
+    public static let priorityTransitionWidth: Float = 0.0
+
     /// Replaces `coarseBudgetFraction` (tests, the editor); nil restores it.
     public static var coarseBudgetFractionOverride: Double? {
         get { storage.coarseBudgetFractionOverride }
@@ -70,6 +94,55 @@ public enum GaussianPagingPolicy {
     /// The fraction in effect.
     public static var coarseBudgetFractionInEffect: Double {
         coarseBudgetFractionOverride ?? coarseBudgetFraction
+    }
+
+    /// Replaces `nearPriorityDistance`; nil restores it.
+    public static var nearPriorityDistanceOverride: Float? {
+        get { storage.nearPriorityDistanceOverride }
+        set { storage.nearPriorityDistanceOverride = newValue }
+    }
+
+    /// The near-priority distance in effect.
+    public static var nearPriorityDistanceInEffect: Float {
+        nearPriorityDistanceOverride ?? nearPriorityDistance
+    }
+
+    /// Replaces `nearPriorityShare`; nil restores it.
+    public static var nearPriorityShareOverride: Float? {
+        get { storage.nearPriorityShareOverride }
+        set { storage.nearPriorityShareOverride = newValue }
+    }
+
+    /// The near-priority share in effect.
+    public static var nearPriorityShareInEffect: Float {
+        nearPriorityShareOverride ?? nearPriorityShare
+    }
+
+    /// Replaces `priorityTransitionWidth`; nil restores it.
+    public static var priorityTransitionWidthOverride: Float? {
+        get { storage.priorityTransitionWidthOverride }
+        set { storage.priorityTransitionWidthOverride = newValue }
+    }
+
+    /// The priority transition width in effect.
+    public static var priorityTransitionWidthInEffect: Float {
+        priorityTransitionWidthOverride ?? priorityTransitionWidth
+    }
+
+    /// Whether the budget solve gives the near band priority over the far band's demand (issue
+    /// #1423) rather than thinning every visible chunk by one uniform cap. Off (the default)
+    /// restores the single-histogram solve exactly as it behaved before distance banding
+    /// existed — every chunk bins near, `nearPriorityDistance`/`nearPriorityShare` are unread.
+    /// On, near is solved against `nearPriorityShare` of the room first (bounded, not
+    /// unconditionally protected — see `nearPriorityShare`), then far against the rest.
+    /// Turning this on without also setting `nearPriorityDistanceOverride` to a figure that
+    /// matches the scene's own scale (the 10-unit default is almost certainly wrong for a real
+    /// asset) can make the split do nothing (everything lands in one band) or, if the caller's
+    /// camera-position input is left at its zero default, bin by distance from world-space
+    /// origin instead of the camera.
+    public static var distancePrioritizedBudget: Bool {
+        get { storage.distancePrioritizedBudget }
+        set { storage.distancePrioritizedBudget = newValue }
     }
 
     /// Replaces the residency budget (25 % of the geometry budget) with an exact figure.
@@ -464,6 +537,38 @@ public enum GaussianPagingPolicy {
         }
     }
 
+    /// The priority-band counterpart of `fillDensityCap` (issue #1423): solves the near band's
+    /// cap against `nearPriorityShare × room` — its ceiling, not the whole room — then solves
+    /// the far band's cap against whatever `room` the near band's actual grant leaves. Because
+    /// near's grant is bounded by its own ceiling, `room − near's grant` is always at least
+    /// `(1 − nearPriorityShare) × room`: the far band is guaranteed that floor whatever near
+    /// wants, instead of the whole room first-come-first-served (`nearPriorityShare` 1.0
+    /// restores exactly that: near may take the whole room, far keeps only what's left over,
+    /// possibly nothing). Near is thinned, not unconditionally protected, once its own demand
+    /// exceeds its share. Reuses `fillDensityCap` for each band rather than duplicating its
+    /// bisection.
+    public static func fillDensityCapByBand(
+        near: GaussianBudgetDensityHistogram,
+        far: GaussianBudgetDensityHistogram,
+        room: Float,
+        levels: (densityFloor: Float, tierShifts: (Int, Int))? = nil,
+        nearPriorityShare: Float = nearPriorityShareInEffect
+    ) -> (near: Float, far: Float) {
+        let nearRoom = max(0, nearPriorityShare) * room
+        let nearCap = fillDensityCap(histogram: near, room: nearRoom, levels: levels)
+        let nearRequested = near.requestedSplats
+        let nearGranted: Float = if nearCap.isInfinite {
+            Float(nearRequested)
+        } else if let levels {
+            GaussianChunkCullMath.boundedRequest(histogram: near, density: nearCap, densityFloor: levels.densityFloor, tierShifts: levels.tierShifts)
+        } else {
+            GaussianChunkCullMath.boundedGrant(histogram: near, density: nearCap)
+        }
+        let farRoom = max(0, room - min(max(nearGranted, 0), Float(nearRequested)))
+        let farCap = fillDensityCap(histogram: far, room: farRoom, levels: levels)
+        return (nearCap, farCap)
+    }
+
     /// The uniform rule's counterpart of `fillDensity`: the scale at which the demanded chunks
     /// together would consume the room, `min(1, room / Σ n)`; 1 when nothing is demanded.
     public static func fillScale(budget: Int, reservedSplats: Int, demandedSplats: Int) -> Float {
@@ -777,12 +882,20 @@ public enum GaussianPagingPolicy {
         private var _warmTimeoutTicks: UInt32 = 90
         private var _pressureTicks: UInt32 = 600
         private var _coarseBudgetFractionOverride: Double?
+        private var _nearPriorityDistanceOverride: Float?
+        private var _nearPriorityShareOverride: Float?
+        private var _priorityTransitionWidthOverride: Float?
+        private var _distancePrioritizedBudget = false
 
         func reset() {
             lock.lock()
             defer { lock.unlock() }
             _residencyBudgetBytesOverride = nil
             _pagingThresholdBytesOverride = nil
+            _nearPriorityDistanceOverride = nil
+            _nearPriorityShareOverride = nil
+            _priorityTransitionWidthOverride = nil
+            _distancePrioritizedBudget = false
             _minPoolSlots = 64
             _holdOffTicks = 30
             _surplusTicks = 45
@@ -811,6 +924,26 @@ public enum GaussianPagingPolicy {
         var residencyBudgetBytesOverride: Int? {
             get { lock.lock(); defer { lock.unlock() }; return _residencyBudgetBytesOverride }
             set { lock.lock(); _residencyBudgetBytesOverride = newValue; lock.unlock() }
+        }
+
+        var nearPriorityDistanceOverride: Float? {
+            get { lock.lock(); defer { lock.unlock() }; return _nearPriorityDistanceOverride }
+            set { lock.lock(); _nearPriorityDistanceOverride = newValue; lock.unlock() }
+        }
+
+        var nearPriorityShareOverride: Float? {
+            get { lock.lock(); defer { lock.unlock() }; return _nearPriorityShareOverride }
+            set { lock.lock(); _nearPriorityShareOverride = newValue; lock.unlock() }
+        }
+
+        var priorityTransitionWidthOverride: Float? {
+            get { lock.lock(); defer { lock.unlock() }; return _priorityTransitionWidthOverride }
+            set { lock.lock(); _priorityTransitionWidthOverride = newValue; lock.unlock() }
+        }
+
+        var distancePrioritizedBudget: Bool {
+            get { lock.lock(); defer { lock.unlock() }; return _distancePrioritizedBudget }
+            set { lock.lock(); _distancePrioritizedBudget = newValue; lock.unlock() }
         }
 
         var pagingThresholdBytesOverride: Int? {
