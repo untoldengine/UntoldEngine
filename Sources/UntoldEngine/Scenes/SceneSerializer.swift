@@ -1686,8 +1686,15 @@ public func deserializeScene(
 
         if let hdr = env.hdr, !hdr.isEmpty {
             hdrURL = hdr
-            setRendering(.environment(.asset(hdr)))
-            hdrURL = hdr
+            // generateHDR (behind .asset) is a synchronous, multi-second-on-weaker-GPUs
+            // regen (see GH #1444) -- only pay it when this scene actually uses the result.
+            // hdrURL is still recorded either way so the Inspector/an authored scene file
+            // round-trips the filename even when it's currently unused; toggling applyIBL/
+            // renderEnvironment on later still requires an explicit setRendering(.environment
+            // (.asset(...))) call to (re)generate, same as the documented runtime-toggle API.
+            if applyIBL || renderEnvironment {
+                setRendering(.environment(.asset(hdr)))
+            }
         } else {
             hdrURL = ""
             hdrDirectoryURL = nil
