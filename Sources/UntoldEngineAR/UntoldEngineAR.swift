@@ -99,6 +99,56 @@
             renderer?.initSizeableResources()
         }
 
+        /// Call this from a `UITapGestureRecognizer` on the app's `MTKView` to place
+        /// content on a detected real-world surface. Computes a world-space ray through
+        /// the tap point using the live ARKit camera, then feeds it into the same
+        /// `XRSpatialInputState` that `getXRSpatialInputState()` exposes on visionOS —
+        /// so `pickRealSurfacePosition(rayOrigin:rayDirection:filter:)` works identically
+        /// on iOS AR and visionOS.
+        public func handleTap(at point: CGPoint, in view: MTKView) {
+            guard let frame = arSession.currentFrame else { return }
+
+            let viewSize = view.bounds.size
+            guard viewSize.width > 0, viewSize.height > 0 else { return }
+
+            let viewport: simd_float2 = renderInfo.viewPort
+            let scale = simd_float2(viewport.x / Float(viewSize.width), viewport.y / Float(viewSize.height))
+
+            // rayDirectionInWorldSpace expects bottom-up input (y = 0 at the bottom),
+            // matching AppKit's locationInWindow convention used elsewhere in the engine.
+            // UIKit touch points are top-down (y = 0 at the top), so flip before scaling.
+            let flippedY = Float(viewSize.height) - Float(point.y)
+            let tapLocation = simd_float2(Float(point.x), flippedY) * scale
+
+            let vpSize = CGSize(width: CGFloat(viewport.x), height: CGFloat(viewport.y))
+            let viewMatrix = frame.camera.viewMatrix(for: .landscapeRight)
+            // Must be the standard forward-Z projection (matching rayDirectionInWorldSpace's
+            // own clip-space assumption), not the reverse-Z matrix draw(in:) builds for
+            // rendering — using that one here would unproject through the wrong plane.
+            let forwardZProjection = frame.camera.projectionMatrix(
+                for: .landscapeRight, viewportSize: vpSize, zNear: 0.001, zFar: 1000
+            )
+
+            let rayDirection = rayDirectionInWorldSpace(
+                uMouseLocation: tapLocation,
+                uViewPortDim: viewport,
+                uPerspectiveSpace: forwardZProjection,
+                uViewSpace: viewMatrix
+            )
+
+            let cameraTranslation = frame.camera.transform.columns.3
+            let rayOrigin = simd_float3(cameraTranslation.x, cameraTranslation.y, cameraTranslation.z)
+
+            InputSystem.shared.enqueueXRSpatialSnapshot(
+                XRSpatialInputSnapshot(
+                    phase: .ended,
+                    intent: .automatic,
+                    rayOriginWorld: rayOrigin,
+                    rayDirectionWorld: rayDirection
+                )
+            )
+        }
+
         public func draw(in view: MTKView) {
             // The app is inactive or in the background: the GPU would refuse the frame.
             guard GPUSubmissionGate.shared.isOpen else { return }
@@ -198,12 +248,86 @@
         func updateARStates(currentFrame: ARFrame) {
             // updateAnchors(frame: currentFrame)
             updateCapturedImageTextures(frame: currentFrame)
+            updateRealSurfacePlanes(frame: currentFrame)
+            updateARSpatialInputState()
 
             if viewportSizeDidChange {
                 viewportSizeDidChange = false
 
                 updateImagePlane(frame: currentFrame)
             }
+        }
+
+        /// Feeds ARKit's detected plane anchors into `RealSurfacePlaneStore`, the same
+        /// store `UntoldEngineXR` populates from `PlaneDetectionProvider` on visionOS.
+        /// `pickRealSurfacePosition` reads from this store regardless of which platform
+        /// filled it, so no engine-core changes are needed to support AR.
+        func updateRealSurfacePlanes(frame: ARFrame) {
+            let planeAnchors = frame.anchors.compactMap { $0 as? ARPlaneAnchor }
+
+            let trackedPlanes = planeAnchors.map { anchor -> TrackedPlane in
+                TrackedPlane(
+                    id: anchor.identifier,
+                    originFromAnchorTransform: anchor.transform,
+                    anchorFromExtentTransform: matrix4x4Translation(
+                        anchor.center.x, anchor.center.y, anchor.center.z
+                    ),
+                    extentWidth: anchor.planeExtent.width,
+                    extentHeight: anchor.planeExtent.height,
+                    alignment: anchor.alignment == .horizontal ? .horizontal : .vertical,
+                    classification: mapPlaneClassification(anchor)
+                )
+            }
+
+            RealSurfacePlaneStore.shared.update(planes: trackedPlanes)
+        }
+
+        private func mapPlaneClassification(_ anchor: ARPlaneAnchor) -> RealSurfaceKind {
+            // `.none` covers both "ARKit still classifying" and "classified with low
+            // confidence" (see ARPlaneAnchor.classificationStatus) — both map to .unknown.
+            switch anchor.classification {
+            case .wall: return .wall
+            case .floor: return .floor
+            case .ceiling: return .ceiling
+            case .table: return .table
+            case .seat: return .seat
+            case .door: return .door
+            case .window: return .window
+            case .none: return .unknown
+            @unknown default: return .unknown
+            }
+        }
+
+        /// Drains taps enqueued by `handleTap(at:in:)` and applies the latest one to
+        /// `InputSystem.shared.xrSpatialInputState`, edge-triggering `spatialTapActive`
+        /// for exactly the frame it arrives in — mirroring (a simplified version of)
+        /// what `XRSpatialGestureRecognizer.updateSpatialInputState()` does on visionOS.
+        /// AR taps have no drag/pinch/zoom concept, so the full gesture state machine
+        /// isn't needed here.
+        ///
+        /// Mirrors `UntoldEngineXR`'s `allowSpatialInputProcessing` gate: while an async
+        /// load is in flight or the scene isn't marked ready, a queued tap is dropped
+        /// instead of applied, so a tap can't pick/mutate a half-initialized world.
+        private func updateARSpatialInputState() {
+            let snapshots = InputSystem.shared.drainXRSpatialSnapshots()
+
+            guard !AssetLoadingGate.shared.isLoadingAny, isSceneReady() else {
+                InputSystem.shared.xrSpatialInputState = XRSpatialInputState()
+                return
+            }
+
+            var state = InputSystem.shared.xrSpatialInputState
+            state.spatialTapActive = false
+
+            if let latest = snapshots.last {
+                state.rayOriginWorld = latest.rayOriginWorld
+                state.rayDirectionWorld = latest.rayDirectionWorld
+                state.currentPhase = latest.phase
+                state.timestamp = latest.timestamp
+                state.spatialTapActive = latest.phase == .ended
+            }
+
+            InputSystem.shared.xrSpatialInputState = state
         }
 
         func initializeCapturedImagePipeline() {
