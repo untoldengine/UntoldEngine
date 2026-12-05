@@ -72,7 +72,7 @@ public struct XRSpatialInputState: Sendable {
     public init() {}
 }
 
-#if os(visionOS)
+#if os(visionOS) || os(iOS)
     public enum XRSpatialManipulationIntent: Sendable {
         case automatic
         case translate
@@ -144,7 +144,7 @@ public struct XRSpatialInputState: Sendable {
 #endif
 
 public extension InputSystem {
-    #if !os(visionOS)
+    #if !os(visionOS) && !os(iOS)
         var xrSpatialInputState: XRSpatialInputState {
             get { XRSpatialInputState() }
             set {}

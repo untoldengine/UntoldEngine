@@ -714,6 +714,38 @@ Pass `XRSpatialInputState.rayOriginWorld` and `rayDirectionWorld` directly. The 
 
 Normal XR application code consumes the store rather than populating it. `update(planes:)` replaces the entire set, `snapshot()` reads it, `clear()` empties it, and `logAllPlanes()` prints diagnostics. Without plane data, picking returns `nil`; check world-sensing authorization and allow time for scanning.
 
+### iOS AR parity
+
+On iOS, `UntoldEngineAR` fills the same `RealSurfacePlaneStore` from its `ARSession`'s plane anchors every frame — no separate API, as long as the app's `ARWorldTrackingConfiguration.planeDetection` includes the alignments it wants detected.
+
+AR has no native 3D ray input (XR's spatial-tap/pinch events do), so the app forwards a 2D screen tap instead. Add a `UITapGestureRecognizer` to the `MTKView` and call `UntoldEngineAR.handleTap(at:in:)`:
+
+```swift
+let tapGesture = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+mtkView.addGestureRecognizer(tapGesture)
+
+@objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+    renderer.handleTap(at: gesture.location(in: mtkView), in: mtkView)
+}
+```
+
+`handleTap` computes a world-space ray through the tap point from the live ARKit camera and feeds it into the same `XRSpatialInputState` that `getXRSpatialInputState()` exposes on visionOS, setting `spatialTapActive` for exactly the frame the tap arrives in. From `GameScene`, the placement code is identical on both platforms:
+
+```swift
+func handleInput() {
+    let state = getXRSpatialInputState()
+    guard state.spatialTapActive,
+          let hit = pickRealSurfacePosition(
+              rayOrigin: state.rayOriginWorld,
+              rayDirection: state.rayDirectionWorld,
+              filter: RealSurfaceFilter(alignment: .horizontal, kinds: [.table, .floor])
+          )
+    else { return }
+
+    translateTo(entityId: myEntity, position: hit.worldPosition)
+}
+```
+
 ### Tabletop placement with a scaled scene
 
 This example shrinks the authored scene to 1% of its size and places a top-level entity's origin on a detected table. Call the setup once, then call the placement function from your tap/update handler with an existing entity that has a transform:

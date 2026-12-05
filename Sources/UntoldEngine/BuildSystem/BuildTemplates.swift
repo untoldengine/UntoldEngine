@@ -839,6 +839,13 @@ import Foundation
                 // Set this controller as the view's delegate
                 mtkView.delegate = self
 
+                // Tap-to-place: forward the tap location to the renderer, which turns it into
+                // a world-space ray and feeds it into the same spatial-input state XR reads,
+                // so GameScene can call getXRSpatialInputState() + pickRealSurfacePosition()
+                // identically on AR and visionOS.
+                let tapGesture = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+                mtkView.addGestureRecognizer(tapGesture)
+
                 // Initialize game scene and setup callbacks
                 gameScene = GameScene()
                 renderer.setupCallbacks(
@@ -884,6 +891,12 @@ import Foundation
 
             func draw(in view: MTKView) {
                 renderer.draw(in: view)
+            }
+
+            // MARK: - Tap to Place
+
+            @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+                renderer.handleTap(at: gesture.location(in: mtkView), in: mtkView)
             }
 
             // MARK: - ARSessionDelegate
