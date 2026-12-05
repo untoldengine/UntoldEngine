@@ -134,6 +134,16 @@
             }
 
             currentARCamera = currentFrame.camera.viewMatrix(for: .landscapeRight)
+
+            // Mirrors UntoldEngineXR's syncStreamingCameraPosition: CameraComponent.localPosition
+            // is read by the Gaussian chunk cull/LOD/budget distance math and by the
+            // streaming/LOD systems, not by the view matrix passed to renderXR below. Without
+            // this, that position stays wherever it was last left (e.g. the origin) instead of
+            // tracking the live ARKit pose, which desyncs splat LOD/chunk prioritization from
+            // the real camera as the device moves (see #1441).
+            let arCameraWorldPosition = currentFrame.camera.transform.columns.3
+            renderer.setXRCameraWorldPosition(simd_float3(arCameraWorldPosition.x, arCameraWorldPosition.y, arCameraWorldPosition.z))
+
             let vpSize = CGSize(width: CGFloat(renderInfo.viewPort.x), height: CGFloat(renderInfo.viewPort.y))
             let arZNear: CGFloat = 0.001
             let arZFar: CGFloat = 1000
