@@ -513,11 +513,26 @@ private func restoreInfo(from data: GaussianSceneData) -> GaussianSceneRestoreIn
     )
 }
 
+/// A resident (non-streaming, non-progressive) `.untoldgs`/`.ply` source, returned to the
+/// caller instead of being loaded here — its decode is genuinely blocking (see
+/// `GaussianChunkLoader.load`'s doc comment), so the caller defers it via
+/// `setEntityGaussianAsync` rather than the synchronous `setEntityGaussian`. Streaming and
+/// progressive sources are registered synchronously below instead, since both are cheap
+/// (LOD/streaming-component bookkeeping, at most a header read for the bounding box — a
+/// progressive entity's actual tier decode is already dispatched onto its own `Task` by
+/// `setEntityGaussianProgressive`) and `deserializeScene` callers rely on that synchronous
+/// registration (e.g. inspecting the restored `GaussianLODComponent` immediately after a
+/// non-completion-handler call).
+private struct DeferredGaussianSingleLoad {
+    let filename: String
+    let withExtension: String?
+}
+
 private func restoreGaussianSceneData(
     _ data: GaussianSceneData,
     entityId: EntityID,
     onGaussianEntityRestored: ((EntityID, GaussianSceneRestoreInfo) -> Void)?
-) {
+) -> DeferredGaussianSingleLoad? {
     let source: GaussianSource
     if data.isProgressive,
        let baseFilename = data.baseFilename,
@@ -538,7 +553,7 @@ private func restoreGaussianSceneData(
         source = .single(filename: filename, withExtension: data.fileExtension)
     } else {
         Logger.logWarning(message: "[SceneSerializer] Gaussian scene data for entity \(entityId) has neither a progressive base filename nor a source path — skipping.")
-        return
+        return nil
     }
 
     if data.isStreaming {
@@ -551,11 +566,19 @@ private func restoreGaussianSceneData(
                 priority: data.priority ?? 0
             )
         )
-    } else {
-        setEntityGaussian(entityId: entityId, source: source)
+        onGaussianEntityRestored?(entityId, restoreInfo(from: data))
+        return nil
     }
 
-    onGaussianEntityRestored?(entityId, restoreInfo(from: data))
+    switch source {
+    case let .single(filename, ext):
+        // The one genuinely blocking case (see GH #1443) — deferred to the caller.
+        return DeferredGaussianSingleLoad(filename: filename, withExtension: ext)
+    case .progressive:
+        setEntityGaussian(entityId: entityId, source: source)
+        onGaussianEntityRestored?(entityId, restoreInfo(from: data))
+        return nil
+    }
 }
 
 /// Value stored in the legacy (pre-`SceneAssetReference`) `assetURL`/`animations` fields.
@@ -2178,11 +2201,30 @@ public func deserializeScene(
             }
 
             if let gaussianData = sceneDataEntity.gaussianData {
-                restoreGaussianSceneData(
+                // Progressive/streaming sources register synchronously inline here, same as
+                // before. A resident single-file source is the one genuinely blocking case
+                // (GH #1443) -- restoreGaussianSceneData hands that back as a deferred load
+                // instead, which is queued into pendingMeshLoads (like the mesh/LOD loads
+                // above) and drained by the same bounded dispatcher once the gate below is
+                // released, so it doesn't block this loop's thread on parse/GPU upload.
+                if let deferredSingleLoad = restoreGaussianSceneData(
                     gaussianData,
                     entityId: entityId,
                     onGaussianEntityRestored: onGaussianEntityRestored
-                )
+                ) {
+                    loadTracker.registerLoad()
+                    pendingMeshLoads.append { loadDone in
+                        setEntityGaussianAsync(
+                            entityId: entityId,
+                            filename: deferredSingleLoad.filename,
+                            withExtension: deferredSingleLoad.withExtension
+                        ) { success in
+                            onGaussianEntityRestored?(entityId, restoreInfo(from: gaussianData))
+                            loadTracker.completeLoad()
+                            loadDone(success)
+                        }
+                    }
+                }
             }
 
             if sceneDataEntity.hasCameraComponent == true {
