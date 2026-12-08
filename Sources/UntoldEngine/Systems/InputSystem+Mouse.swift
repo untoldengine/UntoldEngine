@@ -18,6 +18,8 @@ public extension InputSystem {
         func unregisterMouseEvents() {}
     #else
         func registerMouseEvents() {
+            registerMouseFocusLossObservers()
+
             // Left mouse button
             NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
                 self?.handleLeftMouseDown(event)
@@ -72,6 +74,48 @@ public extension InputSystem {
                 self?.handleScrollWheel(event)
                 return event
             }
+        }
+
+        /// A right/left/middle-drag's `mouseUp` is delivered through this app's local
+        /// `NSEvent` monitors only while this app is active/key -- if focus is stolen
+        /// mid-drag (Mission Control, Spotlight, a system dialog, ...), that `mouseUp`
+        /// never reaches `handleRightMouseUp`/etc., and the pressed bool it would have
+        /// cleared stays stuck `true` forever (see GH #1447). `handleMouseMoved` doesn't
+        /// gate on button state, so any later mouse movement then reads as a drag with no
+        /// button actually held, down to whatever app-side code (e.g. a camera-drag
+        /// controller) is watching `keyState`. Mirrors the existing
+        /// `NSWindow.didResignKeyNotification` handling in `registerTextInputFocusObservers`
+        /// (`InputSystem+Keyboard.swift`), which resets `isTextInputFocused` the same way.
+        private func registerMouseFocusLossObservers() {
+            guard mouseFocusObserverTokens.isEmpty else { return }
+
+            let resignActive = NotificationCenter.default.addObserver(
+                forName: NSApplication.didResignActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.resetMouseButtonState()
+            }
+
+            let resignKey = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.resetMouseButtonState()
+            }
+
+            mouseFocusObserverTokens.append(resignActive)
+            mouseFocusObserverTokens.append(resignKey)
+        }
+
+        private func resetMouseButtonState() {
+            keyState.leftMousePressed = false
+            keyState.rightMousePressed = false
+            keyState.middleMousePressed = false
+            mouseActive = false
+            mouseDeltaX = 0
+            mouseDeltaY = 0
         }
 
         // MARK: - Mouse Button Handlers

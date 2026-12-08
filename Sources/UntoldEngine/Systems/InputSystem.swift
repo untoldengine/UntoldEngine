@@ -124,6 +124,7 @@ public final class InputSystem: @unchecked Sendable {
         var keyboardEventMonitorTokens: [Any] = []
         var textInputObserverTokens: [NSObjectProtocol] = []
         var isTextInputFocused = false
+        var mouseFocusObserverTokens: [NSObjectProtocol] = []
     #endif
 
     init() {

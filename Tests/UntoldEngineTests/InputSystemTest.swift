@@ -8,6 +8,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+#if os(macOS)
+    import AppKit
+#endif
 import simd
 @testable import UntoldEngine
 import XCTest
@@ -107,6 +110,51 @@ final class InputSystemTests: XCTestCase {
         XCTAssertEqual(input.mouseDeltaX, -8)
         XCTAssertEqual(input.mouseDeltaY, -20)
     }
+
+    #if os(macOS)
+
+        // MARK: - GH #1447: mouse button state must not get stuck on focus loss
+
+        func test_mouseButtonState_resetsOnAppResignActive() {
+            let input = InputSystem.shared
+            input.registerMouseEvents()
+
+            input.keyState.rightMousePressed = true
+            input.keyState.leftMousePressed = true
+            input.keyState.middleMousePressed = true
+            input.mouseActive = true
+            input.mouseDeltaX = 42
+            input.mouseDeltaY = 24
+
+            NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil)
+
+            let flushed = expectation(description: "main queue flushed after notification")
+            DispatchQueue.main.async { flushed.fulfill() }
+            wait(for: [flushed], timeout: 1.0)
+
+            XCTAssertFalse(input.keyState.rightMousePressed, "rightMousePressed should reset when the app resigns active mid-drag")
+            XCTAssertFalse(input.keyState.leftMousePressed, "leftMousePressed should reset when the app resigns active mid-drag")
+            XCTAssertFalse(input.keyState.middleMousePressed, "middleMousePressed should reset when the app resigns active mid-drag")
+            XCTAssertFalse(input.mouseActive)
+            XCTAssertEqual(input.mouseDeltaX, 0)
+            XCTAssertEqual(input.mouseDeltaY, 0)
+        }
+
+        func test_mouseButtonState_resetsOnWindowResignKey() {
+            let input = InputSystem.shared
+            input.registerMouseEvents()
+
+            input.keyState.rightMousePressed = true
+
+            NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: nil)
+
+            let flushed = expectation(description: "main queue flushed after notification")
+            DispatchQueue.main.async { flushed.fulfill() }
+            wait(for: [flushed], timeout: 1.0)
+
+            XCTAssertFalse(input.keyState.rightMousePressed, "rightMousePressed should reset when the key window resigns key mid-drag")
+        }
+    #endif
 
     // MARK: - Gestures & camera mode
 
