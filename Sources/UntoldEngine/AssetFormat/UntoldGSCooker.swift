@@ -79,6 +79,11 @@ public struct UntoldGSCookOptions: Sendable {
     /// `UntoldGSFormat.coarseLevelsAutomaticMinimumChunks` (64) chunks, `.off` never,
     /// `.levels(options)` always. Every `_lodN` tier of a progressive bake resolves on its own.
     public var coarseLevels: UntoldGSCoarseLevelPolicy = .automatic
+    /// Drops stray/floater splats before the asset-level bounding box is computed — see
+    /// `UntoldGSOutlierRejectionPolicy`. On by default: a capture with no such artifacts is
+    /// unaffected, `UntoldGSCookReport.prunedByOutlier` always reports what, if anything, this
+    /// removed, and it never runs at all below `UntoldGSFormat.automaticOutlierRejectionMinimumSplats`.
+    public var outlierRejection: UntoldGSOutlierRejectionPolicy = .automatic()
 
     public init() {}
 
@@ -159,15 +164,22 @@ public struct UntoldGSCookReport: Sendable, Equatable {
     public var prunedByCrop: Int
     /// Splats dropped to meet `UntoldGSCookOptions.maxSplatCount`, the least important first.
     public var prunedByBudget: Int
+    /// Splats dropped by `UntoldGSCookOptions.outlierRejection` — stray/floater points far from
+    /// the capture's median centre, which would otherwise blow out the asset-level bounding box.
+    public var prunedByOutlier: Int
     public var shDegree: UInt8
 
-    public init(inputSplatCount: Int, keptSplatCount: Int, prunedByOpacity: Int, prunedByDegenerateGeometry: Int, prunedByCrop: Int, shDegree: UInt8, prunedByBudget: Int = 0) {
+    public init(
+        inputSplatCount: Int, keptSplatCount: Int, prunedByOpacity: Int, prunedByDegenerateGeometry: Int, prunedByCrop: Int,
+        shDegree: UInt8, prunedByBudget: Int = 0, prunedByOutlier: Int = 0
+    ) {
         self.inputSplatCount = inputSplatCount
         self.keptSplatCount = keptSplatCount
         self.prunedByOpacity = prunedByOpacity
         self.prunedByDegenerateGeometry = prunedByDegenerateGeometry
         self.prunedByCrop = prunedByCrop
         self.prunedByBudget = prunedByBudget
+        self.prunedByOutlier = prunedByOutlier
         self.shDegree = shDegree
     }
 
