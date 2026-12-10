@@ -605,6 +605,10 @@ extension GeometryStreamingSystem {
     /// load guarantees collectDescendants always finds and destroys the geometry,
     /// regardless of how many meshes the tile contains.
     func loadTile(entityId: EntityID) {
+        if scene.get(component: TileComponent.self, for: entityId)?.assetKind == .gaussianSplat {
+            loadGaussianTile(entityId: entityId)
+            return
+        }
         guard let tileComp = scene.get(component: TileComponent.self, for: entityId),
               tileComp.state == .unloaded
         else { return }

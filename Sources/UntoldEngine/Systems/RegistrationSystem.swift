@@ -2373,6 +2373,12 @@ private struct TileEntry: Decodable {
     /// content footprint.  Used for the "Tile Bounds" debug overlay.
     let cellBounds: TileBounds?
 
+    /// What kind of asset this tile's own geometry is: "mesh" (the default, when absent —
+    /// every manifest before this field existed is a mesh manifest) or "gaussianSplat", in
+    /// which case `pathRelativeToManifest` points at a `.untoldgs` file instead of `.untold`.
+    /// See `UntoldGSTileBaker` for the cook-time writer and issue #1450.
+    let assetKind: String?
+
     enum CodingKeys: String, CodingKey {
         case tileId = "tile_id"
         case pathRelativeToManifest = "path_relative_to_manifest"
@@ -2390,6 +2396,7 @@ private struct TileEntry: Decodable {
         case semanticTier = "semantic_tier"
         case isInterior = "interior"
         case cellBounds = "cell_bounds"
+        case assetKind = "asset_kind"
     }
 }
 
@@ -3842,6 +3849,7 @@ private func registerTiledScene(
                         lodSwitchDistances: configuredLODs
                     )
                     tileComp.tileURL = tileURL
+                    tileComp.assetKind = tile.assetKind == "gaussianSplat" ? .gaussianSplat : .mesh
                     tileComp.fileSizeBytes = tile.fileSizeBytes
                     tileComp.streamingRadius = configuredStreamingRadius
                     tileComp.unloadRadius = max(configuredUnloadRadius, configuredStreamingRadius + 4.0)

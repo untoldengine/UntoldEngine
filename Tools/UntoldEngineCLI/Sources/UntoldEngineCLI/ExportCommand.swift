@@ -166,6 +166,18 @@ struct ExportCommand: ParsableCommand {
     @Flag(name: .customLong("splat-antialiased"), help: "Gaussian .ply/.spz export only: mark the payload as cooked with the anti-aliased (3D smoothing) convention")
     var splatAntialiased = false
 
+    @Option(name: .customLong("splat-tile-size"), help: "Gaussian .ply/.spz export only: splits the capture into a grid of cubic tiles this many metres per side, each its own .untoldgs file plus a tile-streaming manifest (<name>_tiles.json) GeometryStreamingSystem can stream by camera proximity — see docs/Architecture/tilebasedstreaming.md and issue #1450. Omit for the normal single-asset (optionally progressive, --lod-levels) export; mutually exclusive with --lod-levels > 1, since a tile is single-resolution.")
+    var splatTileSize: Float?
+
+    @Option(name: .customLong("splat-tile-margin"), help: "Gaussian .ply/.spz export only, with --splat-tile-size: grows a splat's inclusion test by this many metres in every direction, so a splat near a tile boundary is written into both neighbouring tiles -- avoids a seam/gap when one neighbour unloads. 0 (default) hard-cuts at the grid plane")
+    var splatTileMargin: Float = 0
+
+    @Option(name: .customLong("splat-tile-streaming-radius"), help: "Gaussian .ply/.spz export only, with --splat-tile-size: distance at which a tile begins loading (default: 1.5x --splat-tile-size)")
+    var splatTileStreamingRadius: Float?
+
+    @Option(name: .customLong("splat-tile-unload-radius"), help: "Gaussian .ply/.spz export only, with --splat-tile-size: distance beyond which a tile is torn down (default: 2x --splat-tile-size)")
+    var splatTileUnloadRadius: Float?
+
     func run() throws {
         let inputURL = resolvePath(input).standardizedFileURL
         let outputURL = resolvePath(output).standardizedFileURL
@@ -181,6 +193,13 @@ struct ExportCommand: ParsableCommand {
             }
             guard lodLevels > 0 else {
                 throw ExportError.invalidLODLevels(lodLevels)
+            }
+            if let splatTileSize {
+                guard lodLevels == 1 else {
+                    throw ExportError.invalidSplatFlag("--splat-tile-size is mutually exclusive with --lod-levels > 1 -- a tile is single-resolution")
+                }
+                try runGaussianSplatTileExport(inputURL: inputURL, outputURL: outputURL, cookOptions: makeSplatCookOptions(), tileSize: splatTileSize)
+                return
             }
             try runGaussianSplatExport(inputURL: inputURL, outputURL: outputURL, cookOptions: makeSplatCookOptions())
             return
@@ -424,6 +443,74 @@ struct ExportCommand: ParsableCommand {
         // for the streaming path, which requires a real box before any tier is ever read.
         let halfExtent = (bakeResult.boundingBoxMax - bakeResult.boundingBoxMin) * 0.5
         printInfo("boundingBoxHalfExtent: (\(halfExtent.x), \(halfExtent.y), \(halfExtent.z))")
+    }
+
+    /// `--splat-tile-size`'s entry point: splits the capture into a grid of `.untoldgs` tiles
+    /// plus a tile-streaming manifest instead of one (optionally progressive) asset. Mirrors
+    /// `runGaussianSplatExport`'s error handling and progress wiring exactly; only the bake call
+    /// and the success summary differ.
+    private func runGaussianSplatTileExport(inputURL: URL, outputURL: URL, cookOptions: UntoldGSCookOptions, tileSize: Float) throws {
+        guard tileSize > 0 else {
+            throw ExportError.invalidSplatFlag("--splat-tile-size must be positive")
+        }
+        printInfo("Exporting Gaussian splat tiles \(inputURL.path)")
+        let progress = GaussianExportProgressPrinter()
+        GaussianExportCancellation.install()
+        defer {
+            GaussianExportCancellation.uninstall()
+            progress.finish()
+        }
+        let control = UntoldGSCookControl(
+            progress: { progress.report($0) },
+            isCancelled: { GaussianExportCancellation.isRequested }
+        )
+
+        var tileOptions = GaussianTileBakeOptions()
+        tileOptions.tileSize = tileSize
+        tileOptions.margin = splatTileMargin
+        tileOptions.streamingRadius = splatTileStreamingRadius
+        tileOptions.unloadRadius = splatTileUnloadRadius
+
+        let outputDirectory = outputURL.deletingLastPathComponent()
+        let baseName = outputURL.deletingPathExtension().lastPathComponent
+
+        let bakeResult: GaussianTileBakeResult
+        do {
+            switch inputURL.pathExtension.lowercased() {
+            case "spz":
+                bakeResult = try bakeGaussianSplatTiles(
+                    spzURL: inputURL, outputDirectory: outputDirectory, baseName: baseName,
+                    tileOptions: tileOptions, cookOptions: cookOptions, control: control
+                )
+            default:
+                bakeResult = try bakeGaussianSplatTiles(
+                    plyURL: inputURL, outputDirectory: outputDirectory, baseName: baseName,
+                    tileOptions: tileOptions, cookOptions: cookOptions, control: control
+                )
+            }
+        } catch UntoldGSCookError.cancelled {
+            progress.finish()
+            throw ExportError.splatCookCancelled
+        } catch let error as UntoldGSCookError {
+            throw ExportError.splatCookFailed(error.description)
+        } catch let error as UntoldGSError {
+            throw ExportError.splatCookFailed(error.description)
+        } catch let error as NSError where error.domain == NSPOSIXErrorDomain || error.domain == NSCocoaErrorDomain {
+            throw ExportError.outputWriteFailure(error)
+        } catch let error as SPZError {
+            throw ExportError.splatSourceReadFailed(error.description)
+        } catch let error as PLYError {
+            throw ExportError.splatSourceReadFailed(error.description)
+        }
+
+        let report = bakeResult.cookReport
+        printInfo("Splats: \(report.keptSplatCount) of \(report.inputSplatCount) kept "
+            + "(opacity \(report.prunedByOpacity), degenerate \(report.prunedByDegenerateGeometry), crop \(report.prunedByCrop), budget \(report.prunedByBudget)), "
+            + "SH degree \(report.shDegree), \(splatChunkSplats) splats per chunk")
+        for tile in bakeResult.tiles {
+            printSuccess("Exported: \(tile.url.path) (\(tile.splatCount) splats)")
+        }
+        printSuccess("Manifest: \(bakeResult.manifestURL.path) (\(bakeResult.tiles.count) tile(s))")
     }
 
     /// `coarse levels: 2 (128 + 16 per 1024-chunk), 2,812,608 records, 45.0 MB`, or `none`.

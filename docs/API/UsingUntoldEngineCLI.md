@@ -382,6 +382,48 @@ What the frame draws is bounded separately by the working-set budget
 (`GaussianRuntimeLimits.workingSetSplats`), which fits the visible chunks by quota. Captures
 beyond the cap belong to the streamed environment path (part 6 of the series).
 
+### Tile-based splat streaming
+
+A room-or-building-scale capture (a gallery, an apartment) runs badly as one
+whole-entity `.untoldgs`: its LOD/overdraw-clamp machinery is built around "one
+compact object, approached from outside," not "a space the camera stands
+inside of" — and a monolithic file can't be partially evicted from memory
+regardless of how much of it the camera can actually see. `--splat-tile-size`
+splits the capture into a grid of small `.untoldgs` tiles instead, one file per
+cubic cell, plus a `<name>_tiles.json` manifest `GeometryStreamingSystem` loads
+and streams by camera proximity — the same Tier-1 tile-streaming architecture
+used for large mesh scenes (see
+[tilebasedstreaming.md](../Architecture/tilebasedstreaming.md)), applied to
+Gaussian captures:
+
+```bash
+untoldengine export --input room.ply --output Gaussians/room.untoldgs \
+  --splat-tile-size 5 --splat-up-axis=-y
+```
+
+This writes `room_tile_<x>_<y>_<z>.untoldgs` per non-empty cell and
+`room_tiles.json` next to `--output`. Load the manifest at runtime with
+[`loadTiledScene(url:completion:)`](UsingGaussianSystem.md#gaussian-splats-as-tiles-splat-only-tile-streaming).
+
+| Flag | Description |
+|---|---|
+| `--splat-tile-size <metres>` | Cubic tile size, per side. Mutually exclusive with `--lod-levels > 1` — a tile is single-resolution in this release, no internal progressive tiers |
+| `--splat-tile-margin <metres>` | Grows a splat's inclusion test by this much in every direction, so a splat near a tile boundary is written into both neighbouring tiles — avoids a seam/gap when one neighbour unloads. Default `0` hard-cuts at the grid plane |
+| `--splat-tile-streaming-radius <metres>` | Distance at which a tile begins loading (default: 1.5× `--splat-tile-size`) |
+| `--splat-tile-unload-radius <metres>` | Distance beyond which a tile is torn down (default: 2× `--splat-tile-size`) |
+
+Pick a tile size relative to the capture's own scale, not a fixed constant: a
+tile size close to or larger than the capture's full extent defeats the point
+— almost every tile stays within streaming range of any camera position
+inside it, so you pay per-tile dispatch/bookkeeping overhead without the
+load/unload win tiling is meant to buy. Room-scale content (a single gallery)
+wants a tile size well under the room's footprint; multi-room or outdoor
+captures benefit the most, since most tiles then stay unloaded at any one
+camera position.
+
+Values that start with a minus sign still need the `--option=value` form here
+too, e.g. `--splat-up-axis=-y`.
+
 ### Linking a splat twin
 
 `untoldengine gaussian-link` attaches a cooked `.untoldgs` to an entity of a `.untold`

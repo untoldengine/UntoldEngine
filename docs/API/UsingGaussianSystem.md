@@ -940,14 +940,110 @@ isn't.
 
 ---
 
+## Gaussian Splats as Tiles (Splat-Only Tile Streaming)
+
+[Streaming Gaussian Splat Props](#streaming-gaussian-splat-props-across-a-tile-streamed-scene)
+above covers a splat **attached to** an existing mesh tile (a chair inside a
+mesh-tiled building). This section covers the opposite case: a tile **whose
+own content is the splat** — no mesh twin involved at all. Use this for a
+large Gaussian capture (a gallery, an apartment, a museum room) that runs
+badly as one whole-entity `.untoldgs` — its whole-entity LOD/overdraw-clamp
+machinery assumes "one compact object approached from outside," which breaks
+down once the camera is standing inside the capture, and a monolithic file
+can't be partially evicted the way separate tile files can.
+
+Cook the capture into tiles with `--splat-tile-size` (see
+[Tile-based splat streaming](UsingUntoldEngineCLI.md#tile-based-splat-streaming)):
+
+```bash
+untoldengine export --input room.ply --output Gaussians/room.untoldgs \
+  --splat-tile-size 5 --splat-up-axis=-y
+```
+
+This writes one `.untoldgs` per non-empty grid cell plus a
+`room_tiles.json` manifest. Load it the same way a mesh tile manifest loads:
+
+```swift
+loadTiledScene(url: URL(fileURLWithPath: "/path/to/room_tiles.json")) { success in
+    Logger.log(message: "tiled scene loaded: \(success)")
+}
+
+// Or, for a manifest bundled as a project resource:
+loadTiledScene(manifest: "room_tiles", withExtension: "json") { success in ... }
+```
+
+Each tile stub registers a `TileComponent` with `assetKind == .gaussianSplat`
+instead of the mesh default, so `GeometryStreamingSystem` loads/unloads it with
+`setEntityGaussianAsync` under the hood instead of a mesh load — the same
+distance-driven lifecycle (octree proximity query, hysteresis, failure
+retry/backoff, memory-budget gating) a mesh tile already gets, with zero
+app-facing API difference. A tile's own splats still go through the regular
+per-chunk coarse-level/density system described above; there is no second,
+whole-tile LOD swap on top of it in this release (a tile is single-resolution
+— see [Tile-based splat streaming](UsingUntoldEngineCLI.md#tile-based-splat-streaming)
+for why this is mutually exclusive with `--lod-levels > 1`).
+
+### Debugging what's loaded and at what level
+
+Two existing spatial-debug overlays work on Gaussian tiles with no
+Gaussian-specific setup:
+
+```swift
+// Wireframe boxes colored by each tile's streaming state.
+setSpatialDebug(.tileBounds(enabled: true, maxTileNodeCount: 500))
+setSpatialDebug(.octreeLeafBounds(.enabled(colorMode: .residency)))
+```
+
+Box colors under `.residency`: yellow = `.parsing` (uploading), green =
+`.parsed` (loaded), magenta = `.failed` (parse/load failed — check the
+`[TileStreaming]` log for that `tile_id`), orange = `.unloading` (teardown in
+progress), red = `.unloaded` (nothing resident). Cyan (coarse HLOD resident)
+is a mesh-tile-only state and doesn't apply to Gaussian tiles.
+
+```swift
+// Per-chunk coarse-level overlay, for chunks inside already-loaded tiles.
+setGaussianChunkBoundsDebug(enabled: true, colorMode: .level)
+```
+
+Magenta = fine (undegraded) chunk, green = level 1 (coarser), red = level 2
+(coarsest). A chunk with no coarse levels baked at all always reads magenta
+regardless of distance — this is a real cook-time gap worth knowing about:
+`UntoldGSCookOptions.coarseLevels`'s `.automatic` policy only bakes coarse
+levels for a tier with at least `UntoldGSFormat.coarseLevelsAutomaticMinimumChunks`
+(64) chunks, and small spatial tiles can easily fall under that threshold —
+so a small, distant tile may have nothing to demote to even though it's
+resident. Force coarse levels regardless of per-tile chunk count by passing an
+explicit policy to the cook options instead of relying on `.automatic` if this
+matters for your capture.
+
+Tile load/unload/parse events are also visible as plain log lines:
+
+```swift
+Logger.enable(category: .tileStreaming)
+```
+
+Finally, `gaussianBudgetSnapshot()` reports the frame's working-set budget
+across every loaded Gaussian entity (tile-owned or not) — see
+[The budget](#the-budget) above. If `requested == quota` with `densityCap`/
+`farCap` both `inf`, nothing is being clamped: tiling alone doesn't reduce
+render cost once a capture's full area already fits inside the streaming
+radius (a small single-room capture, for instance, can keep nearly every tile
+loaded from any camera position in the room). Tighten
+`GaussianRuntimeLimits.workingSetSplatsOverride` to force the budget clamp to
+actually engage if that's the case.
+
+---
+
 ## Which function should I use?
 
 | Function | Resident/Streamed | LOD | Use when |
 |---|---|---|---|
 | `setEntityGaussian(entityId:filename:withExtension:)` | Resident, loads immediately (blocks) | None | A small number of splats that should always be visible (a hero object, a standalone demo scene). |
 | `setEntityGaussian(entityId:source:)` | Resident | None (`.single`) or progressive (`.progressive`) | Same as above, plus a single call site that can also take `.progressive(...)` for coarse-to-fine refinement without a tile-streamed scene. |
-| `setEntityGaussianAsync` | Resident, loads off-thread | None | Same as `setEntityGaussian`, but avoids a frame hitch on a large `.ply`. |
-| `setEntityGaussianTileStreaming(source:options:)` | Streamed via `GeometryStreamingSystem` | None (`.single`) or progressive (`.progressive`) | Props scattered across a tile-streamed scene that should load/unload with camera distance. |
+| `setEntityGaussianAsync(entityId:filename:withExtension:completion:)` | Resident, loads off-thread | None | Same as `setEntityGaussian`, but avoids a frame hitch on a large `.ply`. **Filename only — there is no async entry point for `.progressive`**; if you need progressive without blocking on the coarsest tier's load, use `setEntityGaussianTileStreaming` below instead. |
+| `setEntityGaussianTileStreaming(source:options:)` | Streamed via `GeometryStreamingSystem` | None (`.single`) or progressive (`.progressive`) | A **prop** (chair, table, decor) scattered across an already tile-streamed *mesh* scene, that should load/unload with camera distance. Requires `setEntityStreamScene` to have already registered the mesh tiles it attaches to. |
+| `setEntityGaussianAsync(entityId:url:opacityScale:)` / `loadGaussianSplatPayload(url:)` + `setEntityGaussian(entityId:payload:opacityScale:)` | Resident, rides alongside a mesh entity | None (cross-fades via `opacityScale`) | The splat is a **twin of a mesh entity**, not a standalone splat — shares the mesh's bounding box and `MemoryBudgetManager` ledger entry. See [A splat standing in for a mesh](#a-splat-standing-in-for-a-mesh-shells-fades-and-scene-links). |
+| `loadTiledScene(url:completion:)` / `loadTiledScene(manifest:withExtension:completion:)` | Streamed via `GeometryStreamingSystem` | None (single-resolution tiles) | The capture itself **is** the tiled scene (not a prop) — a room/building-scale capture split into `--splat-tile-size` tiles at cook time. Cook with `untoldengine export --splat-tile-size <metres> ...` (see [Tile-based splat streaming](UsingUntoldEngineCLI.md#tile-based-splat-streaming)), then load the manifest it writes. See [Gaussian Splats as Tiles](#gaussian-splats-as-tiles-splat-only-tile-streaming) for the full cook-then-load walkthrough. |
 
 All progressive paths (`setEntityGaussian(source: .progressive(...))` and
 `setEntityGaussianTileStreaming(source: .progressive(...), options:)`) share the same
