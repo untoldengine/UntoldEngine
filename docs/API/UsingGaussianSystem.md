@@ -697,27 +697,6 @@ There's no bounding-box parameter to pass here: the engine reads the box baked i
 coarsest tier's header synchronously at registration time, so the entity has a correct,
 exact bounding box from frame one.
 
-### Outlier rejection at bake time
-
-A real-world capture occasionally has a handful of stray "floater" splats — a common
-photogrammetry/NeRF artifact — far outside the room or object it actually captures. Because
-the asset-level bounding box above is a min/max over every splat, even a few such points can
-blow it out arbitrarily; since both `entityDistanceToCamera`'s LOD-distance check and frustum
-culling key off that same box, a contaminated box can leave an entity permanently stuck on its
-coarsest LOD tier regardless of true camera position, or culled/visible when it shouldn't be.
-
-`UntoldGSCookOptions.outlierRejection` guards against this at cook time, before the box is
-computed: `.automatic(k:)` (the default, `k: 8`) drops any splat whose centre is more than `k`
-median-absolute-deviations from the median centre, on any axis — a statistic that self-scales
-to the capture's own spread, so the same `k` works for a tabletop scan and a room-scale capture
-alike. It only runs above `UntoldGSFormat.automaticOutlierRejectionMinimumSplats` (256) splats,
-since median/MAD needs a real majority to be trustworthy — below that, a legitimate but sparse
-region of a small capture could be outnumbered by what the statistic treats as "normal" and get
-dropped as if it were noise. Pass `.off` to disable it entirely.
-
-`UntoldGSCookReport.prunedByOutlier` (and the exporter's `outlier N` console line) reports how
-many splats this removed, if any — a clean capture with no such artifacts is unaffected.
-
 ### Overdraw-aware LOD selection
 
 Distance alone is a proxy for how expensive a Gaussian entity is to render — two assets at

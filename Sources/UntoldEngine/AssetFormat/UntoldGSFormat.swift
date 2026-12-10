@@ -141,11 +141,6 @@ public enum UntoldGSFormat {
     /// `UntoldGSWriteOptions.coarseLevelsAutomatic` bakes levels for a tier of at least this
     /// many chunks; smaller assets (every chunk in view is cheap to draw whole) bake as before.
     public static let coarseLevelsAutomaticMinimumChunks: Int = 64
-    /// `UntoldGSOutlierRejectionPolicy.automatic` only runs above this many splats. Median/MAD
-    /// needs a real majority to be trustworthy — below this count (hand-built test fixtures,
-    /// tiny object scans) a legitimate but sparse minority of points can outnumber what the
-    /// statistic treats as "normal", getting dropped as if it were noise.
-    public static let automaticOutlierRejectionMinimumSplats: Int = 256
 
     /// Higher-order SH bytes stored per splat for a degree (DC excluded, three channels):
     /// 0, 9, 24, 45. Same contract as `GaussianSHMetadata.higherOrderCoefficientsPerSplat`.

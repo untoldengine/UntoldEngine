@@ -408,7 +408,7 @@ struct ExportCommand: ParsableCommand {
         }
         let report = bakeResult.cookReport
         printInfo("Splats: \(report.keptSplatCount) of \(report.inputSplatCount) kept "
-            + "(opacity \(report.prunedByOpacity), degenerate \(report.prunedByDegenerateGeometry), crop \(report.prunedByCrop), outlier \(report.prunedByOutlier), budget \(report.prunedByBudget)), "
+            + "(opacity \(report.prunedByOpacity), degenerate \(report.prunedByDegenerateGeometry), crop \(report.prunedByCrop), budget \(report.prunedByBudget)), "
             + "SH degree \(report.shDegree), \(splatChunkSplats) splats per chunk")
         // meanSquaredSplatExtent is baked into each .untoldgs file and read automatically when
         // the engine loads it — printed here only as a diagnostic (e.g. to compare density
