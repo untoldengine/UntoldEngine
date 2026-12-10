@@ -182,15 +182,6 @@ extension UntoldGSCooker {
         var nonFinite = nonFinite
         try progress.report(.cook, fraction: 0)
 
-        // Ahead of the budget prune: a stray floater shouldn't spend an importance-ranked slot
-        // the budget could otherwise give to real geometry, and the asset-level box below must
-        // see the same splats the budget's importance ranking did.
-        var prunedByOutlier = 0
-        if case let .automatic(k) = options.outlierRejection {
-            prunedByOutlier = store.rejectOutliers(k: k, nonFiniteIndices: &nonFinite)
-        }
-        try progress.report(.cook, fraction: 0.125)
-
         var prunedByBudget = 0
         if let budget = options.maxSplatCount, budget > 0, store.count > budget {
             var importance = [Float](repeating: 0, count: store.count)
@@ -222,8 +213,7 @@ extension UntoldGSCooker {
             prunedByDegenerateGeometry: counts.degenerate,
             prunedByCrop: counts.crop,
             shDegree: kernel.targetDegree,
-            prunedByBudget: prunedByBudget,
-            prunedByOutlier: prunedByOutlier
+            prunedByBudget: prunedByBudget
         )
         guard store.count > 0 else {
             throw UntoldGSCookError.noSplatsLeftAfterPruning(report)

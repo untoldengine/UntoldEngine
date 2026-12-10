@@ -357,10 +357,6 @@ final class UntoldGSCookerEquivalenceTests: XCTestCase {
         options.log2ChunkSplats = 4
         options.transform = UntoldGSCookOptions.transform(upAxis: .z, scale: 0.5, yawDegrees: 30, translation: [0.1, 0.2, -0.3])
         options.captureExposureEV = 1.5
-        // The legacy whole-array path this suite compares against has no outlier rejection at
-        // all; the fixture's disc also deliberately includes a few outliers (see `binaryFixture`)
-        // to exercise the crop and Morton order, which the new default would otherwise prune.
-        options.outlierRejection = .off
         return options
     }
 
@@ -373,7 +369,6 @@ final class UntoldGSCookerEquivalenceTests: XCTestCase {
         options.cropMax = [1.8, 1, 1.8]
         options.maxSplatCount = 700
         options.coarseLevels = .off
-        options.outlierRejection = .off
         return options
     }
 
