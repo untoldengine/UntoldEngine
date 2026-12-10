@@ -88,6 +88,16 @@ public struct GaussianTileBakeOptions: Sendable {
     public var streamingRadius: Float?
     public var unloadRadius: Float?
     public var priority: Int = 10
+    /// A tile is cooked independently, at a much smaller splat count than the whole capture, so
+    /// `cookOptions.coarseLevels`'s default `.automatic` policy -- which only bakes a coarse
+    /// section for a tier of at least `UntoldGSFormat.coarseLevelsAutomaticMinimumChunks` chunks
+    /// -- can silently skip a small tile entirely. Such a tile then has nothing to demote to by
+    /// distance, and the chunk-level debug views (`setGaussianChunkBoundsDebug(colorMode: .level)`,
+    /// `GaussianDebugOptions.levelDebugTint`) show no signal at all on it rather than an honest
+    /// "fine" (see issue #1453). `true` (default) rewrites an `.automatic` `cookOptions` policy
+    /// to force that same template's levels on every tile regardless of its own chunk count; an
+    /// explicit `.off` or `.levels(...)` policy is always left untouched.
+    public var forceCoarseLevelsPerTile: Bool = true
 
     public init() {}
 
@@ -236,6 +246,15 @@ func bakeGaussianSplatTiles(
     let tileSize = tileOptions.tileSize
     let margin = tileOptions.margin
 
+    // See GaussianTileBakeOptions.forceCoarseLevelsPerTile: an .automatic policy is evaluated
+    // per tile below, not against the whole capture, so it's rewritten to force that same
+    // template's levels regardless of chunk count. .off/.levels(...) are explicit caller choices
+    // and pass through unchanged either way.
+    var tileCookOptions = cookOptions
+    if tileOptions.forceCoarseLevelsPerTile, case let .automatic(template) = cookOptions.coarseLevels {
+        tileCookOptions.coarseLevels = .levels(template)
+    }
+
     // One pass over every splat, each one landing in one coordinate (or several, with a
     // margin), building the bucket lists the write loop below runs over.
     var buckets: [SIMD3<Int32>: [Int]] = [:]
@@ -271,7 +290,7 @@ func bakeGaussianSplatTiles(
             let tierExtent = store.meanSquaredSplatExtent(over: indices, count: indices.count)
             let written = try UntoldGSFormat.stageStore(
                 UntoldGSStoreView(store: store, indices: indices),
-                options: gaussianTierWriteOptions(shDegree: store.shDegree, boundingBox: contentBox, meanSquaredSplatExtent: tierExtent, cookOptions: cookOptions),
+                options: gaussianTierWriteOptions(shDegree: store.shDegree, boundingBox: contentBox, meanSquaredSplatExtent: tierExtent, cookOptions: tileCookOptions),
                 to: tileURL,
                 progress: progress
             )

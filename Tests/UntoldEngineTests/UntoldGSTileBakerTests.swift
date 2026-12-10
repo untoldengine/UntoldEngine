@@ -168,6 +168,115 @@ final class UntoldGSTileBakerTests: XCTestCase {
         let totalSplats = result.tiles.reduce(0) { $0 + $1.splatCount }
         XCTAssertEqual(totalSplats, 3, "the boundary splat is duplicated into both neighbouring tiles")
     }
+
+    // MARK: - Issue #1453: small tiles still get coarse levels baked
+
+    func testSmallTileStillBakesCoarseLevelsByDefault() throws {
+        var rng = SplitMix64TileBaker(seed: 2)
+        // 400 splats is nowhere near UntoldGSFormat.coarseLevelsAutomaticMinimumChunks (64
+        // chunks at the default 1024 splats/chunk) -- exactly the small-tile case issue #1453
+        // reports. cookOptions.coarseLevels defaults to .automatic, which alone would bake no
+        // coarse section at all for a tile this size.
+        let splats: [GaussianSplat] = (0 ..< 400).map { _ in
+            makeTileBakerTestSplat(center: [2 + rng.unit(), 2 + rng.unit(), 2 + rng.unit()])
+        }
+        let cooked = try UntoldGSCooker.cookStore(
+            from: GaussianSplatAsset(splats: splats, sphericalHarmonics: nil),
+            options: UntoldGSCookOptions(),
+            emptySourceDescription: "empty",
+            progress: UntoldGSCookProgressSink(control: nil, tierCount: 1)
+        )
+
+        let outputDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("UntoldGSTileBakerTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: outputDirectory) }
+
+        var tileOptions = GaussianTileBakeOptions()
+        tileOptions.tileSize = 10
+        tileOptions.origin = .zero
+
+        let result = try bakeGaussianSplatTiles(
+            cooked: cooked,
+            outputDirectory: outputDirectory,
+            baseName: "small",
+            tileOptions: tileOptions,
+            cookOptions: UntoldGSCookOptions(),
+            progress: UntoldGSCookProgressSink(control: nil, tierCount: 1)
+        )
+
+        XCTAssertEqual(result.tiles.count, 1)
+        let header = try UntoldGSFormat.readHeaderV3(from: result.tiles[0].url)
+        XCTAssertGreaterThan(header.coarseLevelCount, 0, "a small tile should still bake coarse levels by default (forceCoarseLevelsPerTile)")
+    }
+
+    func testForceCoarseLevelsPerTileFalseRestoresAutomaticThreshold() throws {
+        var rng = SplitMix64TileBaker(seed: 3)
+        let splats: [GaussianSplat] = (0 ..< 400).map { _ in
+            makeTileBakerTestSplat(center: [2 + rng.unit(), 2 + rng.unit(), 2 + rng.unit()])
+        }
+        let cooked = try UntoldGSCooker.cookStore(
+            from: GaussianSplatAsset(splats: splats, sphericalHarmonics: nil),
+            options: UntoldGSCookOptions(),
+            emptySourceDescription: "empty",
+            progress: UntoldGSCookProgressSink(control: nil, tierCount: 1)
+        )
+
+        let outputDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("UntoldGSTileBakerTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: outputDirectory) }
+
+        var tileOptions = GaussianTileBakeOptions()
+        tileOptions.tileSize = 10
+        tileOptions.origin = .zero
+        tileOptions.forceCoarseLevelsPerTile = false
+
+        let result = try bakeGaussianSplatTiles(
+            cooked: cooked,
+            outputDirectory: outputDirectory,
+            baseName: "small",
+            tileOptions: tileOptions,
+            cookOptions: UntoldGSCookOptions(),
+            progress: UntoldGSCookProgressSink(control: nil, tierCount: 1)
+        )
+
+        XCTAssertEqual(result.tiles.count, 1)
+        let header = try UntoldGSFormat.readHeaderV3(from: result.tiles[0].url)
+        XCTAssertEqual(header.coarseLevelCount, 0, "opting out should restore the plain .automatic threshold behavior")
+    }
+
+    func testExplicitOffPolicyIsNeverOverridden() throws {
+        var rng = SplitMix64TileBaker(seed: 4)
+        let splats: [GaussianSplat] = (0 ..< 400).map { _ in
+            makeTileBakerTestSplat(center: [2 + rng.unit(), 2 + rng.unit(), 2 + rng.unit()])
+        }
+        let cooked = try UntoldGSCooker.cookStore(
+            from: GaussianSplatAsset(splats: splats, sphericalHarmonics: nil),
+            options: UntoldGSCookOptions(),
+            emptySourceDescription: "empty",
+            progress: UntoldGSCookProgressSink(control: nil, tierCount: 1)
+        )
+
+        let outputDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("UntoldGSTileBakerTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: outputDirectory) }
+
+        var tileOptions = GaussianTileBakeOptions()
+        tileOptions.tileSize = 10
+        tileOptions.origin = .zero
+
+        var cookOptions = UntoldGSCookOptions()
+        cookOptions.coarseLevels = .off
+
+        let result = try bakeGaussianSplatTiles(
+            cooked: cooked,
+            outputDirectory: outputDirectory,
+            baseName: "small",
+            tileOptions: tileOptions,
+            cookOptions: cookOptions,
+            progress: UntoldGSCookProgressSink(control: nil, tierCount: 1)
+        )
+
+        XCTAssertEqual(result.tiles.count, 1)
+        let header = try UntoldGSFormat.readHeaderV3(from: result.tiles[0].url)
+        XCTAssertEqual(header.coarseLevelCount, 0, "an explicit .off policy must never be overridden to force coarse levels")
+    }
 }
 
 private func makeTileBakerTestSplat(center: SIMD3<Float>) -> GaussianSplat {
