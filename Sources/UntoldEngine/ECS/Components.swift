@@ -1416,6 +1416,13 @@ public class TileComponent: Component {
     /// it is excluded from the "Tile Bounds" debug overlay.
     public var isSharedBucket: Bool = false
 
+    /// What kind of asset this tile's own geometry is. `.mesh` (the default) loads `tileURL`
+    /// through `setEntityMeshAsync`, same as always. `.gaussianSplat` loads it through
+    /// `setEntityGaussianAsync` instead — a tile whose own content is a `.untoldgs` splat
+    /// capture, not a mesh with a splat prop attached (that's `StreamingComponent.assetKind`,
+    /// a different, already-existing mechanism). See issue #1450.
+    public var assetKind: StreamingAssetKind = .mesh
+
     public required init() {}
 }
 
