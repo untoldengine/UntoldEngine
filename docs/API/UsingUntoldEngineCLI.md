@@ -424,6 +424,14 @@ camera position.
 Values that start with a minus sign still need the `--option=value` form here
 too, e.g. `--splat-up-axis=-y`.
 
+Each tile is cooked independently, at a much smaller splat count than the whole capture, so by
+default every tile still gets per-chunk coarse levels baked regardless of its own chunk count —
+`--splat-coarse-levels`'s default `auto` policy is normally gated on a 64-chunk-per-tier
+threshold (see [Gaussian splat captures](#gaussian-splat-captures)), which a small tile can
+easily fall under; tiling forces that same policy's levels on anyway so a small tile isn't left
+with nothing to demote to by distance (issue #1453). Pass `--splat-coarse-levels 0` to disable
+coarse levels for every tile outright if you don't want this.
+
 ### Linking a splat twin
 
 `untoldengine gaussian-link` attaches a cooked `.untoldgs` to an entity of a `.untold`
