@@ -1,4 +1,19 @@
 # Changelog
+## v0.27.0 - 2026-12-11
+### 🐞 Fixes
+- [Patch] fall back to live first-responder check for text-field key gating (#1424) (a461ef9…)
+- [Patch] Add missing import UntoldEngine to iOS AR GameViewController template (#1430) (34dd0e6…)
+- [Patch] Wire gizmo rotate mode into the ray-based drag pipeline (#1436) (e0514a1…)
+- [Patch] Fix getCameraEye returning a stale position after WASD movement (#1438) (db2a921…)
+- [Patch] Fix AR camera sync + add real-surface picking parity with visionOS (#1442) (b7435fe…)
+- [Patch] Defer resident Gaussian splat decode off the scene-restore thread (#1445) (e2a762c…)
+- [Patch] Skip synchronous HDR/IBL regen on scene restore when unused (#1446) (81c5b2c…)
+- [Patch] Reset stuck mouse button state when the app/window loses focus mid-drag (#1448) (662f617…)
+- [Patch] Reject outlier splats before computing the Gaussian asset bounding box (#1449) (aa013cd…)
+- [Patch] Force coarse Gaussian chunk levels per tile regardless of tile size (#1454) (472f178…)
+### 🚀 Features
+- [Feature] Add a public gizmo system for translate/rotate/scale manipulation (#1431) (855d0d9…)
+- [Feature] Gaussian-splat tile-based streaming (#1452) (f8f02b7…)
 ## v0.26.0 - 2026-11-24
 ### 🐞 Fixes
 - [Patch] Stop clear glass from writing its own depth over passthrough (#1412) (c5993dc…)
