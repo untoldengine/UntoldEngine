@@ -69,7 +69,26 @@ func gaussianTileCellBounds(_ coord: SIMD3<Int32>, origin: SIMD3<Float>, tileSiz
 
 // MARK: - Options and result
 
+/// How a capture's splats are bucketed into tiles. See issue #1455: `.uniformGrid` gives every
+/// tile the same fixed size regardless of local density (simple, but a sparse and a dense region
+/// of the same capture end up with wildly uneven tile splat counts); `.octree` adapts tile size
+/// to local density and additionally gives each tile a hierarchical `quadtree_node_id` the
+/// runtime's existing hierarchy-aware occlusion gate (`GeometryStreamingSystem
+/// .buildTileHierarchyIndex`) can use to cheaply deprioritize a whole occluded subtree -- a
+/// mesh-only benefit until now purely because uniform-grid tiles never populated that field.
+public enum GaussianTilePartitioningMode: Sendable, Equatable {
+    case uniformGrid
+    case octree
+}
+
 public struct GaussianTileBakeOptions: Sendable {
+    /// Which strategy buckets splats into tiles. `.uniformGrid` (default) preserves this type's
+    /// original behavior exactly; `.octree` is an opt-in alternative (see
+    /// `GaussianTilePartitioningMode`).
+    public var partitioningMode: GaussianTilePartitioningMode = .uniformGrid
+
+    // MARK: Uniform grid (used only when partitioningMode == .uniformGrid)
+
     /// World-space size of one cubic tile cell, in metres. ~10m is a reasonable starting point
     /// for room-scale indoor captures; tune empirically per asset.
     public var tileSize: Float = 10
@@ -79,12 +98,29 @@ public struct GaussianTileBakeOptions: Sendable {
     /// Grows a splat's inclusion test by this distance in every direction, so a splat near a
     /// tile boundary is written into both neighbouring tiles — mirrors
     /// `UntoldGSCookOptions.cropMargin`'s convention. 0 disables overlap (hard cut at the grid
-    /// plane); needs visual validation once real captures are tiled.
+    /// plane); needs visual validation once real captures are tiled. Uniform grid only -- octree
+    /// leaves are always a hard cut in this release (see `GaussianTilePartitioningMode.octree`).
     public var margin: Float = 0
+
+    // MARK: Octree (used only when partitioningMode == .octree)
+
+    /// Stop subdividing a node once its splat count is at or under this.
+    public var octreeTargetSplatsPerLeaf: Int = 50000
+    /// Hard depth cap regardless of splat count -- avoids runaway recursion on a degenerate,
+    /// near-coincident cluster of splats that never thins out by subdividing.
+    public var octreeMaxDepth: Int = 8
+    /// Stop subdividing once a node's half-extent would go below this, in metres -- a second,
+    /// size-based stop condition for the same degenerate-cluster case `octreeMaxDepth` guards.
+    public var octreeMinLeafExtent: Float = 0.5
+
+    // MARK: Shared
+
     /// Per-tile streaming radius/unload radius/priority, written into the manifest. Defaults
-    /// scale with `tileSize`, roughly matching the mesh tile-streaming convention of
-    /// `unloadRadius` being noticeably larger than `streamingRadius` to avoid load/unload
-    /// thrashing at the boundary.
+    /// scale with `tileSize` for uniform-grid tiles, roughly matching the mesh tile-streaming
+    /// convention of `unloadRadius` being noticeably larger than `streamingRadius` to avoid
+    /// load/unload thrashing at the boundary. Octree leaves scale these per-leaf instead, by
+    /// their own half-extent (a large, sparse leaf should start streaming in from farther away
+    /// than a small, dense one) -- see `gaussianOctreePartition`.
     public var streamingRadius: Float?
     public var unloadRadius: Float?
     public var priority: Int = 10
@@ -101,12 +137,16 @@ public struct GaussianTileBakeOptions: Sendable {
 
     public init() {}
 
-    func resolvedStreamingRadius() -> Float {
-        streamingRadius ?? tileSize * 1.5
+    func resolvedStreamingRadius(leafHalfExtent: Float? = nil) -> Float {
+        let base = streamingRadius ?? tileSize * 1.5
+        guard let leafHalfExtent else { return base }
+        return max(base, leafHalfExtent * 1.5)
     }
 
-    func resolvedUnloadRadius() -> Float {
-        unloadRadius ?? tileSize * 2.0
+    func resolvedUnloadRadius(leafHalfExtent: Float? = nil) -> Float {
+        let base = unloadRadius ?? tileSize * 2.0
+        guard let leafHalfExtent else { return base }
+        return max(base, leafHalfExtent * 2.0)
     }
 }
 
@@ -142,6 +182,12 @@ struct GaussianTileManifestEntry: Encodable {
     var unloadRadius: Float
     var priority: Int
     var assetKind: String
+    /// Hierarchical path (e.g. `"tile_2_5_0"`), present only for octree-partitioned tiles --
+    /// `nil` for uniform-grid tiles, which don't participate in the runtime's hierarchy-aware
+    /// occlusion gate (`GeometryStreamingSystem.buildTileHierarchyIndex`). Matches `TileEntry
+    /// .quadtreeNodeId`'s existing decode-side field exactly (`RegistrationSystem.swift`), so no
+    /// runtime change is needed to read it.
+    var quadtreeNodeId: String?
 
     enum CodingKeys: String, CodingKey {
         case tileId = "tile_id"
@@ -153,6 +199,21 @@ struct GaussianTileManifestEntry: Encodable {
         case unloadRadius = "unload_radius"
         case priority
         case assetKind = "asset_kind"
+        case quadtreeNodeId = "quadtree_node_id"
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(tileId, forKey: .tileId)
+        try container.encode(pathRelativeToManifest, forKey: .pathRelativeToManifest)
+        try container.encode(fileSizeBytes, forKey: .fileSizeBytes)
+        try container.encode(bounds, forKey: .bounds)
+        try container.encode(center, forKey: .center)
+        try container.encode(streamingRadius, forKey: .streamingRadius)
+        try container.encode(unloadRadius, forKey: .unloadRadius)
+        try container.encode(priority, forKey: .priority)
+        try container.encode(assetKind, forKey: .assetKind)
+        try container.encodeIfPresent(quadtreeNodeId, forKey: .quadtreeNodeId)
     }
 }
 
@@ -185,6 +246,108 @@ struct GaussianTileManifest: Encodable {
         case streamingDefaults = "streaming_defaults"
         case tiles
     }
+}
+
+// MARK: - Partitioning
+
+/// What one tile's write loop needs, regardless of which strategy produced it — a human-readable
+/// id, the splat indices it holds, and its own world-space bounds. `quadtreeNodeId` is `nil` for
+/// a uniform-grid tile (opts out of the hierarchy occlusion gate, same as before this field
+/// existed) and equal to `id` for an octree leaf.
+struct GaussianTilePartition {
+    let id: String
+    let quadtreeNodeId: String?
+    let indices: [Int]
+    let bounds: (min: SIMD3<Float>, max: SIMD3<Float>)
+}
+
+/// Today's fixed-size grid bucketing, unchanged in behavior from before issue #1455 — every
+/// splat lands in one coordinate (or several, with a margin), one tile per non-empty cell.
+func gaussianUniformGridPartition(store: UntoldGSSplatStore, tileOptions: GaussianTileBakeOptions, origin: SIMD3<Float>) -> [GaussianTilePartition] {
+    let tileSize = tileOptions.tileSize
+    let margin = tileOptions.margin
+
+    var buckets: [SIMD3<Int32>: [Int]] = [:]
+    for index in 0 ..< store.count {
+        let position = store.position(index)
+        for coord in gaussianOverlappingTileCoords(for: position, margin: margin, origin: origin, tileSize: tileSize) {
+            buckets[coord, default: []].append(index)
+        }
+    }
+
+    let sortedCoords = buckets.keys.sorted { lhs, rhs in
+        (lhs.x, lhs.y, lhs.z) < (rhs.x, rhs.y, rhs.z)
+    }
+
+    return sortedCoords.compactMap { coord in
+        guard let indices = buckets[coord], !indices.isEmpty else { return nil }
+        let cellBounds = gaussianTileCellBounds(coord, origin: origin, tileSize: tileSize)
+        return GaussianTilePartition(id: gaussianTileId(coord), quadtreeNodeId: nil, indices: indices, bounds: cellBounds)
+    }
+}
+
+/// Recursive top-down octree partitioning (issue #1455): adapts tile size to local splat
+/// density, and gives every leaf a hierarchical, underscore-separated id
+/// (`GeometryStreamingSystem.tileNodeParentPrefix` splits on the last underscore to find a
+/// node's parent, so any depth works) the runtime's existing hierarchy-aware occlusion gate can
+/// group by ancestor. Always a hard cut at leaf boundaries -- no margin/overlap in this release
+/// (see `GaussianTileBakeOptions.margin`'s doc comment).
+func gaussianOctreePartition(store: UntoldGSSplatStore, tileOptions: GaussianTileBakeOptions, boundingBox: (min: SIMD3<Float>, max: SIMD3<Float>)) -> [GaussianTilePartition] {
+    // Octant subdivision wants a cube: pad the real bounding box so all three extents match,
+    // centered on it, so a split's midpoint always lands at the node's true geometric center.
+    let center = (boundingBox.min + boundingBox.max) * 0.5
+    let halfExtent = max(
+        (boundingBox.max.x - boundingBox.min.x) * 0.5,
+        max((boundingBox.max.y - boundingBox.min.y) * 0.5, (boundingBox.max.z - boundingBox.min.z) * 0.5)
+    )
+    // A single-point or degenerate capture (zero extent) still gets one real leaf, not a
+    // zero-size cube no splat could ever be "inside" of.
+    let rootHalfExtent = max(halfExtent, tileOptions.octreeMinLeafExtent)
+    let rootBounds = (min: center - SIMD3<Float>(repeating: rootHalfExtent), max: center + SIMD3<Float>(repeating: rootHalfExtent))
+
+    var leaves: [GaussianTilePartition] = []
+
+    func subdivide(indices: [Int], bounds: (min: SIMD3<Float>, max: SIMD3<Float>), path: [Int], depth: Int) {
+        let nodeHalfExtent = (bounds.max.x - bounds.min.x) * 0.5
+        let isLeaf = indices.count <= tileOptions.octreeTargetSplatsPerLeaf
+            || depth >= tileOptions.octreeMaxDepth
+            || nodeHalfExtent <= tileOptions.octreeMinLeafExtent
+
+        if isLeaf {
+            let pathComponents = path.isEmpty ? [0] : path
+            let id = "tile_" + pathComponents.map(String.init).joined(separator: "_")
+            leaves.append(GaussianTilePartition(id: id, quadtreeNodeId: id, indices: indices, bounds: bounds))
+            return
+        }
+
+        let nodeCenter = (bounds.min + bounds.max) * 0.5
+        var octants: [[Int]] = Array(repeating: [], count: 8)
+        for index in indices {
+            let position = store.position(index)
+            // Octant index: bit0 = +x half, bit1 = +y half, bit2 = +z half.
+            let octant = (position.x >= nodeCenter.x ? 1 : 0)
+                | (position.y >= nodeCenter.y ? 2 : 0)
+                | (position.z >= nodeCenter.z ? 4 : 0)
+            octants[octant].append(index)
+        }
+
+        for octant in 0 ..< 8 where !octants[octant].isEmpty {
+            let childMin = SIMD3<Float>(
+                octant & 1 != 0 ? nodeCenter.x : bounds.min.x,
+                octant & 2 != 0 ? nodeCenter.y : bounds.min.y,
+                octant & 4 != 0 ? nodeCenter.z : bounds.min.z
+            )
+            let childMax = SIMD3<Float>(
+                octant & 1 != 0 ? bounds.max.x : nodeCenter.x,
+                octant & 2 != 0 ? bounds.max.y : nodeCenter.y,
+                octant & 4 != 0 ? bounds.max.z : nodeCenter.z
+            )
+            subdivide(indices: octants[octant], bounds: (min: childMin, max: childMax), path: path + [octant], depth: depth + 1)
+        }
+    }
+
+    subdivide(indices: Array(0 ..< store.count), bounds: rootBounds, path: [], depth: 0)
+    return leaves
 }
 
 // MARK: - Bake
@@ -242,10 +405,6 @@ func bakeGaussianSplatTiles(
         throw UntoldGSError.sizeMismatch("no splats to tile")
     }
 
-    let origin = tileOptions.origin ?? cooked.boundingBox.min
-    let tileSize = tileOptions.tileSize
-    let margin = tileOptions.margin
-
     // See GaussianTileBakeOptions.forceCoarseLevelsPerTile: an .automatic policy is evaluated
     // per tile below, not against the whole capture, so it's rewritten to force that same
     // template's levels regardless of chunk count. .off/.levels(...) are explicit caller choices
@@ -255,32 +414,31 @@ func bakeGaussianSplatTiles(
         tileCookOptions.coarseLevels = .levels(template)
     }
 
-    // One pass over every splat, each one landing in one coordinate (or several, with a
-    // margin), building the bucket lists the write loop below runs over.
-    var buckets: [SIMD3<Int32>: [Int]] = [:]
-    for index in 0 ..< store.count {
-        let position = store.position(index)
-        for coord in gaussianOverlappingTileCoords(for: position, margin: margin, origin: origin, tileSize: tileSize) {
-            buckets[coord, default: []].append(index)
-        }
+    let partitions: [GaussianTilePartition]
+    let partitioningModeString: String
+    switch tileOptions.partitioningMode {
+    case .uniformGrid:
+        let origin = tileOptions.origin ?? cooked.boundingBox.min
+        partitions = gaussianUniformGridPartition(store: store, tileOptions: tileOptions, origin: origin)
+        partitioningModeString = "uniform_grid"
+    case .octree:
+        partitions = gaussianOctreePartition(store: store, tileOptions: tileOptions, boundingBox: cooked.boundingBox)
+        partitioningModeString = "octree"
     }
 
     try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
     let manifestURL = outputDirectory.appendingPathComponent("\(baseName)_tiles.json")
 
-    let sortedCoords = buckets.keys.sorted { lhs, rhs in
-        (lhs.x, lhs.y, lhs.z) < (rhs.x, rhs.y, rhs.z)
-    }
-
     var staged: [(tile: GaussianSplatTile, staged: UntoldGSStagedTier)] = []
     var manifestEntries: [GaussianTileManifestEntry] = []
     do {
-        for (tierIndex, coord) in sortedCoords.enumerated() {
-            guard let indices = buckets[coord], !indices.isEmpty else { continue }
+        for (tierIndex, partition) in partitions.enumerated() {
+            let indices = partition.indices
+            guard !indices.isEmpty else { continue }
             progress.beginTier(tierIndex)
             try progress.checkCancelled()
 
-            let tileId = gaussianTileId(coord)
+            let tileId = partition.id
             let tileURL = outputDirectory.appendingPathComponent("\(baseName)_\(tileId)").appendingPathExtension("untoldgs")
             let contentBox = UntoldGSFormat.expandedBoundingBox(
                 count: indices.count,
@@ -294,8 +452,9 @@ func bakeGaussianSplatTiles(
                 to: tileURL,
                 progress: progress
             )
-            let cellBounds = gaussianTileCellBounds(coord, origin: origin, tileSize: tileSize)
+            let cellBounds = partition.bounds
             let cellCenter = (cellBounds.min + cellBounds.max) * 0.5
+            let leafHalfExtent: Float? = tileOptions.partitioningMode == .octree ? (cellBounds.max.x - cellBounds.min.x) * 0.5 : nil
 
             staged.append((
                 tile: GaussianSplatTile(tileId: tileId, url: tileURL, splatCount: indices.count, boundsMin: contentBox.min, boundsMax: contentBox.max),
@@ -307,10 +466,11 @@ func bakeGaussianSplatTiles(
                 fileSizeBytes: 0, // filled in after publish, below
                 bounds: GaussianTileManifestBounds(min: [cellBounds.min.x, cellBounds.min.y, cellBounds.min.z], max: [cellBounds.max.x, cellBounds.max.y, cellBounds.max.z]),
                 center: [cellCenter.x, cellCenter.y, cellCenter.z],
-                streamingRadius: tileOptions.resolvedStreamingRadius(),
-                unloadRadius: tileOptions.resolvedUnloadRadius(),
+                streamingRadius: tileOptions.resolvedStreamingRadius(leafHalfExtent: leafHalfExtent),
+                unloadRadius: tileOptions.resolvedUnloadRadius(leafHalfExtent: leafHalfExtent),
                 priority: tileOptions.priority,
-                assetKind: "gaussianSplat"
+                assetKind: "gaussianSplat",
+                quadtreeNodeId: partition.quadtreeNodeId
             ))
         }
         for entry in staged {
@@ -330,6 +490,7 @@ func bakeGaussianSplatTiles(
     }
 
     let manifest = GaussianTileManifest(
+        partitioningMode: partitioningModeString,
         streamingDefaults: GaussianTileManifestStreamingDefaults(
             streamingRadius: tileOptions.resolvedStreamingRadius(),
             unloadRadius: tileOptions.resolvedUnloadRadius(),

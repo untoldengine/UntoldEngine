@@ -432,6 +432,40 @@ easily fall under; tiling forces that same policy's levels on anyway so a small 
 with nothing to demote to by distance (issue #1453). Pass `--splat-coarse-levels 0` to disable
 coarse levels for every tile outright if you don't want this.
 
+#### Octree partitioning (adaptive tile size)
+
+`--splat-tile-size` gives every tile the same fixed size regardless of local splat density — a
+sparse corner of a capture and a dense one end up with wildly uneven tile splat counts (one tile
+with hundreds of thousands of splats, neighbours with a handful). `--splat-tile-octree` replaces
+the uniform grid with recursive top-down partitioning instead (issue #1455): a region subdivides
+only while it holds more than `--splat-tile-octree-target-splats` splats, so tile size adapts to
+local density — fewer, bigger tiles where the capture is sparse, more, smaller ones where it's
+dense:
+
+```bash
+untoldengine export --input room.ply --output Gaussians/room.untoldgs \
+  --splat-tile-octree --splat-up-axis=-y
+```
+
+Mutually exclusive with `--splat-tile-size` — pick one partitioning mode. Loading an
+octree-partitioned manifest is identical to a uniform-grid one (same `loadTiledScene` call); the
+only runtime difference is that an octree tile additionally carries a `quadtree_node_id`, which
+lets `GeometryStreamingSystem`'s existing hierarchy-aware occlusion gate (already used for mesh
+tile streaming) cheaply deprioritize a whole occluded subtree of tiles at once, something a
+uniform-grid tile can't participate in.
+
+| Flag | Description |
+|---|---|
+| `--splat-tile-octree` | Selects octree partitioning instead of a uniform grid |
+| `--splat-tile-octree-target-splats <count>` | Stop subdividing a region once its splat count is at or under this (default: 50000) |
+| `--splat-tile-octree-max-depth <depth>` | Hard depth cap regardless of splat count, to bound a degenerate near-coincident cluster of splats (default: 8) |
+
+`--splat-tile-streaming-radius`/`--splat-tile-unload-radius` still apply as explicit overrides,
+but their computed defaults scale with each leaf's own size rather than a single fixed tile size
+— a large, sparse leaf starts streaming in from farther away than a small, dense one.
+`--splat-tile-margin` has no octree equivalent in this release: octree leaves are always a hard
+cut at their boundary, no splat duplication across neighbouring leaves.
+
 ### Linking a splat twin
 
 `untoldengine gaussian-link` attaches a cooked `.untoldgs` to an entity of a `.untold`
