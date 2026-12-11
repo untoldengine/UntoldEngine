@@ -178,6 +178,15 @@ struct ExportCommand: ParsableCommand {
     @Option(name: .customLong("splat-tile-unload-radius"), help: "Gaussian .ply/.spz export only, with --splat-tile-size: distance beyond which a tile is torn down (default: 2x --splat-tile-size)")
     var splatTileUnloadRadius: Float?
 
+    @Flag(name: .customLong("splat-tile-octree"), help: "Gaussian .ply/.spz export only: partitions the capture with a recursive octree instead of a uniform grid -- tile size adapts to local splat density, and each tile gets a hierarchical quadtree_node_id the streaming system's hierarchy-aware occlusion gate can use (see issue #1455). Mutually exclusive with --splat-tile-size; always a hard cut at leaf boundaries (no --splat-tile-margin equivalent in this release)")
+    var splatTileOctree = false
+
+    @Option(name: .customLong("splat-tile-octree-target-splats"), help: "Gaussian .ply/.spz export only, with --splat-tile-octree: stop subdividing a node once its splat count is at or under this (default: 50000)")
+    var splatTileOctreeTargetSplats: Int?
+
+    @Option(name: .customLong("splat-tile-octree-max-depth"), help: "Gaussian .ply/.spz export only, with --splat-tile-octree: hard depth cap regardless of splat count, to bound a degenerate near-coincident cluster (default: 8)")
+    var splatTileOctreeMaxDepth: Int?
+
     func run() throws {
         let inputURL = resolvePath(input).standardizedFileURL
         let outputURL = resolvePath(output).standardizedFileURL
@@ -194,9 +203,12 @@ struct ExportCommand: ParsableCommand {
             guard lodLevels > 0 else {
                 throw ExportError.invalidLODLevels(lodLevels)
             }
-            if let splatTileSize {
+            if splatTileSize != nil || splatTileOctree {
                 guard lodLevels == 1 else {
-                    throw ExportError.invalidSplatFlag("--splat-tile-size is mutually exclusive with --lod-levels > 1 -- a tile is single-resolution")
+                    throw ExportError.invalidSplatFlag("--splat-tile-size/--splat-tile-octree are mutually exclusive with --lod-levels > 1 -- a tile is single-resolution")
+                }
+                guard !(splatTileSize != nil && splatTileOctree) else {
+                    throw ExportError.invalidSplatFlag("--splat-tile-size and --splat-tile-octree are mutually exclusive -- pick one partitioning mode")
                 }
                 try runGaussianSplatTileExport(inputURL: inputURL, outputURL: outputURL, cookOptions: makeSplatCookOptions(), tileSize: splatTileSize)
                 return
@@ -449,10 +461,32 @@ struct ExportCommand: ParsableCommand {
     /// plus a tile-streaming manifest instead of one (optionally progressive) asset. Mirrors
     /// `runGaussianSplatExport`'s error handling and progress wiring exactly; only the bake call
     /// and the success summary differ.
-    private func runGaussianSplatTileExport(inputURL: URL, outputURL: URL, cookOptions: UntoldGSCookOptions, tileSize: Float) throws {
-        guard tileSize > 0 else {
-            throw ExportError.invalidSplatFlag("--splat-tile-size must be positive")
+    private func runGaussianSplatTileExport(inputURL: URL, outputURL: URL, cookOptions: UntoldGSCookOptions, tileSize: Float?) throws {
+        var tileOptions = GaussianTileBakeOptions()
+        if splatTileOctree {
+            tileOptions.partitioningMode = .octree
+            if let splatTileOctreeTargetSplats {
+                guard splatTileOctreeTargetSplats > 0 else {
+                    throw ExportError.invalidSplatFlag("--splat-tile-octree-target-splats must be positive")
+                }
+                tileOptions.octreeTargetSplatsPerLeaf = splatTileOctreeTargetSplats
+            }
+            if let splatTileOctreeMaxDepth {
+                guard splatTileOctreeMaxDepth > 0 else {
+                    throw ExportError.invalidSplatFlag("--splat-tile-octree-max-depth must be positive")
+                }
+                tileOptions.octreeMaxDepth = splatTileOctreeMaxDepth
+            }
+        } else {
+            guard let tileSize, tileSize > 0 else {
+                throw ExportError.invalidSplatFlag("--splat-tile-size must be positive")
+            }
+            tileOptions.tileSize = tileSize
+            tileOptions.margin = splatTileMargin
         }
+        tileOptions.streamingRadius = splatTileStreamingRadius
+        tileOptions.unloadRadius = splatTileUnloadRadius
+
         printInfo("Exporting Gaussian splat tiles \(inputURL.path)")
         let progress = GaussianExportProgressPrinter()
         GaussianExportCancellation.install()
@@ -464,12 +498,6 @@ struct ExportCommand: ParsableCommand {
             progress: { progress.report($0) },
             isCancelled: { GaussianExportCancellation.isRequested }
         )
-
-        var tileOptions = GaussianTileBakeOptions()
-        tileOptions.tileSize = tileSize
-        tileOptions.margin = splatTileMargin
-        tileOptions.streamingRadius = splatTileStreamingRadius
-        tileOptions.unloadRadius = splatTileUnloadRadius
 
         let outputDirectory = outputURL.deletingLastPathComponent()
         let baseName = outputURL.deletingPathExtension().lastPathComponent

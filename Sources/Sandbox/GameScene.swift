@@ -26,6 +26,7 @@
 
         private(set) var loadedEntity: EntityID?
         private var wasRightMousePressed: Bool = false
+        private var frameCount: Int = 0
 
         init() {
             configureEngineSystems()
@@ -33,6 +34,23 @@
             setSceneReady(false)
 
             // Make sure to convert your usdz files to .untold format as explained in docs/API/UsingTheExporter
+
+            // Issue #1455 test: the "Ceramic Studio" capture, cooked with the new octree
+            // partitioning (--splat-tile-octree) instead of the uniform grid, via:
+            //   untoldengine export --input "Ceramic Studio/scene.ply" \
+            //     --output ceramic-studio-output/scene.untoldgs --splat-tile-octree
+            // 164 adaptively-sized tiles. If the capture renders upside-down/flipped, re-cook
+            // with --splat-flip-yz -- this hasn't been visually verified yet.
+//            setRendering(.gpuPassTiming(.enabled))
+//            Logger.enable(category: .tileStreaming)
+//            setSpatialDebug(.tileBounds(enabled: true, maxTileNodeCount: 500))
+//            setSpatialDebug(.octreeLeafBounds(.enabled(colorMode: .residency)))
+            GaussianRuntimeLimits.workingSetSplatsOverride = 750_000
+            loadTiledScene(url: URL(fileURLWithPath: "/Users/haroldserrano/Downloads/ceramic-studio-output/scene_tiles_tiles.json")) { success in
+                Logger.log(message: "[TileStreaming] Ceramic Studio manifest load success=\(success)")
+            }
+
+            setSceneReady(true)
 
             // Uncomment to render a simple mesh.
 
@@ -72,6 +90,18 @@
 
         func update(deltaTime _: Float) {
             if gameMode == false { return }
+//
+//            frameCount += 1
+//            if frameCount % 120 == 0 {
+//                let passes = GPUPassTiming.shared.averages()
+//                let total = passes.reduce(0) { $0 + $1.totalMs }
+//                let breakdown = passes.map { String(format: "%@=%.3fms", $0.label, $0.totalMs) }.joined(separator: " ")
+//                Logger.log(message: "[GPUPassTiming] total=\(String(format: "%.3f", total))ms \(breakdown)")
+//
+//                if let snap = gaussianBudgetSnapshot() {
+//                    Logger.log(message: "[GaussianBudget] requested=\(snap.requestedSplats) quota=\(snap.quotaSplats) densityCap=\(snap.densityCap) farCap=\(snap.farDensityCap) budget=\(snap.budget) coarseChunks=\(snap.coarseChunks) coarseSplats=\(snap.coarseSplats)")
+//                }
+//            }
         }
 
         func handleInput() {
