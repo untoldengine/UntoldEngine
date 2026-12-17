@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import filecmp
 import hashlib
 import json
 import math
@@ -4426,7 +4427,22 @@ def unique_texture_destination_name(
         context.used_names.add(candidate)
         return candidate
 
-    fingerprint_source = texture.source_image_name or texture.uri or source_name
+    # A tiled export stages every tile's textures in its own Blender worker process
+    # (see tilestreamingpartition.py), with no memory of what a sibling process
+    # already wrote into this same shared Textures/ folder (see
+    # stage_texture_for_output's disk-aware publish loop). The only way two
+    # different processes can independently compute the same disambiguating name
+    # for the same texture is if this fingerprint is a deterministic function of
+    # the texture's own identity. Blender's image name (source_image_name) is not
+    # that: two unrelated files that merely share a filename stem get the same
+    # default datablock name in every process that loads them. The resolved
+    # absolute source path is both unique per texture and reproducible across
+    # processes, so it takes priority here.
+    fingerprint_source = (
+        str(texture.source_path)
+        if texture.source_path is not None
+        else texture.source_image_name or texture.uri or source_name
+    )
     fingerprint = hashlib.sha1(fingerprint_source.encode("utf-8")).hexdigest()[:8]
     candidate = f"{base}_{fingerprint}{suffix}"
     if candidate not in context.used_names:
@@ -4529,10 +4545,29 @@ def stage_texture_for_output(
     )
     destination_path = texture_dir / destination_name
 
+    # Already staged exactly where it needs to be (e.g. re-exporting into an
+    # assets folder that already holds it) — nothing to write or publish.
+    already_in_place = source_path is not None and source_path == destination_path
+
+    # A tiled export stages every tile's textures in its own Blender worker
+    # process (see tilestreamingpartition.py), so context's used_names/staged_by_key
+    # above only guard against collisions this process caused itself; a sibling
+    # process can be writing a *different* texture under the same candidate name
+    # into this same shared Textures/ folder at the same time. Stage into a
+    # private temp file first, then publish it atomically under a name that is
+    # either free or already holds identical bytes, retrying with the next
+    # candidate name on an actual content collision — never overwrite a
+    # different texture that landed on this name first.
+    tmp_path: Optional[Path] = None
+    if not already_in_place:
+        tmp_fd, tmp_name = tempfile.mkstemp(dir=texture_dir, prefix=".staging_", suffix=destination_path.suffix)
+        os.close(tmp_fd)
+        tmp_path = Path(tmp_name)
+
     def write_image(image_name: str) -> None:
         problem = write_blender_image_to_path(
             image_name,
-            destination_path,
+            tmp_path,
             preserve_precision=preserve_precision,
             failed_write_problem=write_failures.written_from_copy.get(source_key),
         )
@@ -4540,39 +4575,58 @@ def stage_texture_for_output(
             write_failures.written_from_copy[source_key] = problem
 
     try:
-        if source_path is not None and source_path.is_file():
-            if source_path != destination_path:
-                if texture.source_image_name:
+        try:
+            if not already_in_place:
+                if source_path is not None and source_path.is_file():
+                    if texture.source_image_name:
+                        write_image(texture.source_image_name)
+                    elif bpy is not None:
+                        tmp_image = bpy.data.images.load(str(source_path))
+                        try:
+                            write_image(tmp_image.name)
+                        finally:
+                            bpy.data.images.remove(tmp_image)
+                    else:
+                        shutil.copy2(source_path, tmp_path)
+                elif texture.source_image_name:
                     write_image(texture.source_image_name)
-                elif bpy is not None:
-                    tmp_image = bpy.data.images.load(str(source_path))
-                    try:
-                        write_image(tmp_image.name)
-                    finally:
-                        bpy.data.images.remove(tmp_image)
                 else:
-                    shutil.copy2(source_path, destination_path)
-        elif texture.source_image_name:
-            write_image(texture.source_image_name)
-        else:
-            missing_path = str(source_path) if source_path is not None else "<none>"
-            raise RuntimeError(f"Texture source does not exist and no Blender image fallback is available: {missing_path}")
-    except (UnsupportedTextureFormatError, TextureWriteError) as exc:
-        # One texture that cannot be exported costs its material a texture slot, not the
-        # whole export: a multi-model pack writes its manifest last, so stopping here would
-        # throw away every model already written.
-        if isinstance(exc, TextureWriteError):
-            # Taken to be the image's fault, not the folder's: its other uses in this
-            # export are left out without trying again.
-            write_failures.left_out[source_key] = str(exc)
-        skip(str(exc))
-        return None
+                    missing_path = str(source_path) if source_path is not None else "<none>"
+                    raise RuntimeError(f"Texture source does not exist and no Blender image fallback is available: {missing_path}")
+        except (UnsupportedTextureFormatError, TextureWriteError) as exc:
+            # One texture that cannot be exported costs its material a texture slot, not the
+            # whole export: a multi-model pack writes its manifest last, so stopping here would
+            # throw away every model already written.
+            if isinstance(exc, TextureWriteError):
+                # Taken to be the image's fault, not the folder's: its other uses in this
+                # export are left out without trying again.
+                write_failures.left_out[source_key] = str(exc)
+            skip(str(exc))
+            return None
 
-    if texture.adjustments:
-        if bpy is not None:
-            adjust_staged_image(destination_path, texture.adjustments, srgb=texture.srgb_source)
-        else:
-            print(f"  Warning: texture '{texture.name}' feeds colour nodes, which need Blender to apply; staged as is.", flush=True)
+        publish_target = tmp_path if tmp_path is not None else destination_path
+
+        if texture.adjustments:
+            if bpy is not None:
+                adjust_staged_image(publish_target, texture.adjustments, srgb=texture.srgb_source)
+            else:
+                print(f"  Warning: texture '{texture.name}' feeds colour nodes, which need Blender to apply; staged as is.", flush=True)
+
+        if tmp_path is not None:
+            while True:
+                try:
+                    os.link(tmp_path, destination_path)
+                    break
+                except FileExistsError:
+                    if filecmp.cmp(tmp_path, destination_path, shallow=False):
+                        break
+                    destination_name = unique_texture_destination_name(
+                        texture, context, suffix_override=".png" if will_reencode else None
+                    )
+                    destination_path = texture_dir / destination_name
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
 
     context.staged_by_key[staging_key] = destination_path
 
@@ -8820,11 +8874,17 @@ def export_objects_to_untold(
     progress_callback: Optional[ProgressCallback] = None,
     muscle_rig_path: Optional[Path] = None,
     texture_write_failures: Optional[TextureWriteFailures] = None,
+    texture_staging_context: Optional[TextureStagingContext] = None,
 ) -> dict[str, object]:
     """Export the objects to a single `.untold` file, whatever number of models they hold.
 
     texture_write_failures: for a caller that exports several files in one run, such as
-    one per tile, to hand the same one to every call (see TextureWriteFailures).
+    one per tile, to hand the same one to every call (see TextureWriteFailures). Ignored
+    when texture_staging_context is given, since the context already carries its own.
+
+    texture_staging_context: staging shared with the other files of the same export (the
+    tiles of a streamed map), so a texture they have in common is staged once instead of
+    restaged — and renamed, possibly differently — by every call. See stage_nodes_for_output.
     """
     exported_lights, exported_cameras = extract_scene_payload_from_objects(
         export_objects,
@@ -8861,6 +8921,7 @@ def export_objects_to_untold(
         progress_callback=progress_callback,
         skipped_textures=skipped_textures,
         write_failures=texture_write_failures,
+        context=texture_staging_context,
     )
     muscle_rig = load_muscle_rig(muscle_rig_path) if muscle_rig_path is not None else None
     untold_bytes = build_untold_file(

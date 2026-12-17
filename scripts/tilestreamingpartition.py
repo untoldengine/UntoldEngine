@@ -66,6 +66,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from untoldexplorer import (
     ProgressCallback,
     ProgressReporter,
+    TextureStagingContext,
     TextureWriteFailures,
     clear_scene,
     export_objects_to_untold,
@@ -491,6 +492,16 @@ PROGRESS_CALLBACK: ProgressCallback | None = None
 # says so, once. main() starts each run with a new one, because the add-on runs several
 # exports in one Blender session.
 TEXTURE_WRITE_FAILURES = TextureWriteFailures()
+
+# Every tile is exported into the same shared Textures/ folder, so they share this one
+# staging context too: without it, each tile's own export restages (and can rename)
+# a texture another tile already staged, and — under parallel workers, where a worker
+# subprocess has no memory of a sibling's staging at all — two different textures that
+# happen to share a filename stem can clobber each other on disk (see
+# stage_texture_for_output's disk-aware publish loop, which is what actually protects
+# the parallel case; this context is what avoids needless restaging in the sequential
+# case). main() starts each run with a new one, same as TEXTURE_WRITE_FAILURES.
+TEXTURE_STAGING_CONTEXT = TextureStagingContext(write_failures=TEXTURE_WRITE_FAILURES)
 
 # --- Auto tile sizing -----------------------------------------
 AUTO_TILE_SIZE = False
@@ -3300,6 +3311,7 @@ def export_local_tile(filepath, objects, tile_bounds, source_scene_path):
                 compress_geometry=COMPRESS_GEOMETRY,
                 progress_callback=make_untold_progress_callback(os.path.basename(filepath)),
                 texture_write_failures=TEXTURE_WRITE_FAILURES,
+                texture_staging_context=TEXTURE_STAGING_CONTEXT,
             )
     finally:
         remove_scene(temp_scene)
@@ -3340,6 +3352,7 @@ def export_shared_bucket(filepath, objects, source_scene_path):
                     compress_geometry=COMPRESS_GEOMETRY,
                     progress_callback=make_untold_progress_callback(os.path.basename(filepath)),
                     texture_write_failures=TEXTURE_WRITE_FAILURES,
+                    texture_staging_context=TEXTURE_STAGING_CONTEXT,
                 )
         finally:
             remove_scene(temp_scene)
@@ -3356,6 +3369,7 @@ def export_shared_bucket(filepath, objects, source_scene_path):
                 compress_geometry=COMPRESS_GEOMETRY,
                 progress_callback=make_untold_progress_callback(os.path.basename(filepath)),
                 texture_write_failures=TEXTURE_WRITE_FAILURES,
+                texture_staging_context=TEXTURE_STAGING_CONTEXT,
             )
 
     return True, None
@@ -3403,6 +3417,7 @@ def export_hlod_tile(filepath, objects, tile_bounds, reduction_ratio, source_sce
                 compress_geometry=COMPRESS_GEOMETRY,
                 progress_callback=make_untold_progress_callback(os.path.basename(filepath)),
                 texture_write_failures=TEXTURE_WRITE_FAILURES,
+                texture_staging_context=TEXTURE_STAGING_CONTEXT,
             )
     finally:
         remove_scene(temp_scene)
@@ -3462,6 +3477,7 @@ def export_debug_aabb(filepath, tile_bounds, color):
                 source_orientation=SOURCE_ORIENTATION,
                 compress_geometry=COMPRESS_GEOMETRY,
                 texture_write_failures=TEXTURE_WRITE_FAILURES,
+                texture_staging_context=TEXTURE_STAGING_CONTEXT,
             )
     finally:
         remove_scene(temp_scene)
@@ -6112,11 +6128,12 @@ def apply_cli_overrides(args):
 
 
 def main(argv=None):
-    global TEXTURE_WRITE_FAILURES
+    global TEXTURE_WRITE_FAILURES, TEXTURE_STAGING_CONTEXT
     argv = sys.argv if argv is None else argv
     args = parse_args(argv)
     apply_cli_overrides(args)
     TEXTURE_WRITE_FAILURES = TextureWriteFailures()
+    TEXTURE_STAGING_CONTEXT = TextureStagingContext(write_failures=TEXTURE_WRITE_FAILURES)
     if getattr(args, "worker_mode", False):
         if not args.work_bundle or not args.result_file:
             print("Error: --worker-mode requires --work-bundle and --result-file", flush=True)
