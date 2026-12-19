@@ -116,7 +116,9 @@ Full source for the demos lives in the [UntoldArcade](https://github.com/untolde
 
 - **Rendering Pipeline Control** — Metal renderer with PBR/IBL workflows, shader-level control, rendering extensions, and post-processing across standard and XR paths
 - **Gaussian Splat Rendering** — Native Metal support for rendering and compositing 3D Gaussian content
+- **Gaussian Splat Tile Streaming** — Tile-based streaming with distance-prioritized chunk budgeting for large Gaussian scenes
 - **LOD and Streaming** — LOD support with geometry streaming, streaming regions, and memory budget management
+- **Gizmo System** — Public translate/rotate/scale gizmo API for interactive entity manipulation
 - **Static Batching and Culling** — Static batching, octree acceleration, and occlusion culling for large-scene performance
 - **Async Content Loading** — Asynchronous loading pipeline for scenes and assets to improve responsiveness on large worlds
 - **Apple Platform Coverage** — Unified Swift + Metal codebase for macOS, iOS, and visionOS
