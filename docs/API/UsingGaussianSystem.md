@@ -983,6 +983,14 @@ whole-tile LOD swap on top of it in this release (a tile is single-resolution
 — see [Tile-based splat streaming](UsingUntoldEngineCLI.md#tile-based-splat-streaming)
 for why this is mutually exclusive with `--lod-levels > 1`).
 
+A capture cooked with `--splat-tile-octree` (see
+[Octree partitioning](UsingUntoldEngineCLI.md#octree-partitioning-adaptive-tile-size))
+loads identically — no code difference — but each of its tiles additionally
+carries a `quadtree_node_id`, which lets the streaming system's existing
+hierarchy-aware occlusion gate deprioritize a whole occluded subtree of tiles
+at once; a uniform-grid (`--splat-tile-size`) tile doesn't carry that field
+and so doesn't participate in that gate.
+
 ### Debugging what's loaded and at what level
 
 Two existing spatial-debug overlays work on Gaussian tiles with no

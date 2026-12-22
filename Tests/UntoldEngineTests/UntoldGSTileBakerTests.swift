@@ -277,6 +277,204 @@ final class UntoldGSTileBakerTests: XCTestCase {
         let header = try UntoldGSFormat.readHeaderV3(from: result.tiles[0].url)
         XCTAssertEqual(header.coarseLevelCount, 0, "an explicit .off policy must never be overridden to force coarse levels")
     }
+
+    // MARK: - Issue #1455: octree partitioning
+
+    func testOctreeKeepsASparseClusterAsOneLeaf() throws {
+        var rng = SplitMix64TileBaker(seed: 10)
+        // Well under the default octreeTargetSplatsPerLeaf (50_000): should never subdivide.
+        let splats: [GaussianSplat] = (0 ..< 200).map { _ in
+            makeTileBakerTestSplat(center: [rng.unit() * 2, rng.unit() * 2, rng.unit() * 2])
+        }
+        let cooked = try UntoldGSCooker.cookStore(
+            from: GaussianSplatAsset(splats: splats, sphericalHarmonics: nil),
+            options: UntoldGSCookOptions(),
+            emptySourceDescription: "empty",
+            progress: UntoldGSCookProgressSink(control: nil, tierCount: 1)
+        )
+
+        let outputDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("UntoldGSTileBakerTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: outputDirectory) }
+
+        var tileOptions = GaussianTileBakeOptions()
+        tileOptions.partitioningMode = .octree
+
+        let result = try bakeGaussianSplatTiles(
+            cooked: cooked,
+            outputDirectory: outputDirectory,
+            baseName: "sparse",
+            tileOptions: tileOptions,
+            cookOptions: UntoldGSCookOptions(),
+            progress: UntoldGSCookProgressSink(control: nil, tierCount: 1)
+        )
+
+        XCTAssertEqual(result.tiles.count, 1, "a cluster under the target-splats-per-leaf threshold should stay a single, unsubdivided leaf")
+        XCTAssertEqual(result.tiles[0].splatCount, 200)
+    }
+
+    func testOctreeSubdividesADenseClusterIntoMultipleLeaves() throws {
+        var rng = SplitMix64TileBaker(seed: 11)
+        // Spread across a 20-unit cube, well over the lowered target so the recursion has to
+        // split at least once to satisfy it.
+        let splats: [GaussianSplat] = (0 ..< 2000).map { _ in
+            makeTileBakerTestSplat(center: [rng.unit() * 10, rng.unit() * 10, rng.unit() * 10])
+        }
+        let cooked = try UntoldGSCooker.cookStore(
+            from: GaussianSplatAsset(splats: splats, sphericalHarmonics: nil),
+            options: UntoldGSCookOptions(),
+            emptySourceDescription: "empty",
+            progress: UntoldGSCookProgressSink(control: nil, tierCount: 1)
+        )
+
+        let outputDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("UntoldGSTileBakerTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: outputDirectory) }
+
+        var tileOptions = GaussianTileBakeOptions()
+        tileOptions.partitioningMode = .octree
+        tileOptions.octreeTargetSplatsPerLeaf = 300
+
+        let result = try bakeGaussianSplatTiles(
+            cooked: cooked,
+            outputDirectory: outputDirectory,
+            baseName: "dense",
+            tileOptions: tileOptions,
+            cookOptions: UntoldGSCookOptions(),
+            progress: UntoldGSCookProgressSink(control: nil, tierCount: 1)
+        )
+
+        XCTAssertGreaterThan(result.tiles.count, 1, "a cluster well over the target should subdivide into multiple leaves")
+        let totalSplats = result.tiles.reduce(0) { $0 + $1.splatCount }
+        XCTAssertEqual(totalSplats, 2000, "every splat lands in exactly one leaf (no margin/overlap for octree tiles)")
+        for tile in result.tiles {
+            XCTAssertLessThanOrEqual(tile.splatCount, 300, "a leaf should not exceed the target once subdivision has happened")
+        }
+    }
+
+    func testOctreeManifestEntriesCarryAParsableHierarchicalQuadtreeNodeId() throws {
+        var rng = SplitMix64TileBaker(seed: 12)
+        let splats: [GaussianSplat] = (0 ..< 2000).map { _ in
+            makeTileBakerTestSplat(center: [rng.unit() * 10, rng.unit() * 10, rng.unit() * 10])
+        }
+        let cooked = try UntoldGSCooker.cookStore(
+            from: GaussianSplatAsset(splats: splats, sphericalHarmonics: nil),
+            options: UntoldGSCookOptions(),
+            emptySourceDescription: "empty",
+            progress: UntoldGSCookProgressSink(control: nil, tierCount: 1)
+        )
+
+        let outputDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("UntoldGSTileBakerTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: outputDirectory) }
+
+        var tileOptions = GaussianTileBakeOptions()
+        tileOptions.partitioningMode = .octree
+        tileOptions.octreeTargetSplatsPerLeaf = 300
+
+        let result = try bakeGaussianSplatTiles(
+            cooked: cooked,
+            outputDirectory: outputDirectory,
+            baseName: "dense",
+            tileOptions: tileOptions,
+            cookOptions: UntoldGSCookOptions(),
+            progress: UntoldGSCookProgressSink(control: nil, tierCount: 1)
+        )
+        XCTAssertGreaterThan(result.tiles.count, 1)
+
+        let manifestData = try Data(contentsOf: result.manifestURL)
+        let manifest = try XCTUnwrap(try JSONSerialization.jsonObject(with: manifestData) as? [String: Any])
+        XCTAssertEqual(manifest["partitioning_mode"] as? String, "octree")
+        let tiles = try XCTUnwrap(manifest["tiles"] as? [[String: Any]])
+        XCTAssertEqual(tiles.count, result.tiles.count)
+        for entry in tiles {
+            let nodeId = try XCTUnwrap(entry["quadtree_node_id"] as? String, "every octree tile must carry a quadtree_node_id")
+            // Mirrors GeometryStreamingSystem.tileNodeParentPrefix's underscore-format parsing
+            // exactly (that function is private to its file, so this inlines the same rule to
+            // verify the id scheme this baker writes is actually compatible with it).
+            if let lastUnderscore = nodeId.lastIndex(of: "_") {
+                let parentPrefix = String(nodeId[..<lastUnderscore])
+                XCTAssertFalse(parentPrefix.isEmpty, "a parsable id should never yield an empty parent prefix")
+            } else {
+                XCTFail("quadtree_node_id '\(nodeId)' has no underscore separator -- tileNodeParentPrefix can't parse it")
+            }
+        }
+    }
+
+    func testOctreeNeverRecursesPastMaxDepthOrBelowMinLeafExtentOnADegenerateCluster() throws {
+        // Every splat at (approximately) the same point: splat count alone would never
+        // satisfy octreeTargetSplatsPerLeaf by subdividing (every octant keeps getting the
+        // whole cluster), so the two size/depth stop conditions must be what terminates it.
+        let splats: [GaussianSplat] = (0 ..< 5000).map { _ in makeTileBakerTestSplat(center: [0, 0, 0]) }
+        let cooked = try UntoldGSCooker.cookStore(
+            from: GaussianSplatAsset(splats: splats, sphericalHarmonics: nil),
+            options: UntoldGSCookOptions(),
+            emptySourceDescription: "empty",
+            progress: UntoldGSCookProgressSink(control: nil, tierCount: 1)
+        )
+
+        let outputDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("UntoldGSTileBakerTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: outputDirectory) }
+
+        var tileOptions = GaussianTileBakeOptions()
+        tileOptions.partitioningMode = .octree
+        tileOptions.octreeTargetSplatsPerLeaf = 10 // unreachable by subdivision alone for a coincident cluster
+        tileOptions.octreeMaxDepth = 4
+        // Deliberately smaller than the capture's own (tiny but nonzero) real half-extent, so
+        // the root doesn't immediately satisfy the leaf condition at depth 0 -- this exercises
+        // actual recursion, terminated by whichever of the two stop conditions trips first as
+        // the cube keeps halving.
+        tileOptions.octreeMinLeafExtent = 0.0001
+
+        let result = try bakeGaussianSplatTiles(
+            cooked: cooked,
+            outputDirectory: outputDirectory,
+            baseName: "degenerate",
+            tileOptions: tileOptions,
+            cookOptions: UntoldGSCookOptions(),
+            progress: UntoldGSCookProgressSink(control: nil, tierCount: 1)
+        )
+
+        // Terminates (doesn't hang/stack-overflow) and keeps all splats in one leaf: a
+        // coincident cluster's every octant always gets the whole set again at every level, so
+        // recursion only ever follows one path deeper, never branching into more than one
+        // non-empty leaf, until either stop condition trips.
+        XCTAssertEqual(result.tiles.count, 1)
+        XCTAssertEqual(result.tiles[0].splatCount, 5000)
+    }
+
+    func testOctreeOmitsQuadtreeNodeIdForUniformGridTiles() throws {
+        // Regression guard: uniform-grid tiling must be completely unaffected by the octree
+        // addition -- no quadtree_node_id field at all on a grid tile's manifest entry.
+        let splats = [makeTileBakerTestSplat(center: [2, 2, 2])]
+        let cooked = try UntoldGSCooker.cookStore(
+            from: GaussianSplatAsset(splats: splats, sphericalHarmonics: nil),
+            options: UntoldGSCookOptions(),
+            emptySourceDescription: "empty",
+            progress: UntoldGSCookProgressSink(control: nil, tierCount: 1)
+        )
+
+        let outputDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("UntoldGSTileBakerTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: outputDirectory) }
+
+        var tileOptions = GaussianTileBakeOptions()
+        tileOptions.tileSize = 10
+        tileOptions.origin = .zero
+
+        let result = try bakeGaussianSplatTiles(
+            cooked: cooked,
+            outputDirectory: outputDirectory,
+            baseName: "grid",
+            tileOptions: tileOptions,
+            cookOptions: UntoldGSCookOptions(),
+            progress: UntoldGSCookProgressSink(control: nil, tierCount: 1)
+        )
+
+        let manifestData = try Data(contentsOf: result.manifestURL)
+        let manifest = try XCTUnwrap(try JSONSerialization.jsonObject(with: manifestData) as? [String: Any])
+        XCTAssertEqual(manifest["partitioning_mode"] as? String, "uniform_grid")
+        let tiles = try XCTUnwrap(manifest["tiles"] as? [[String: Any]])
+        for entry in tiles {
+            XCTAssertNil(entry["quadtree_node_id"], "a uniform-grid tile must not carry a quadtree_node_id")
+        }
+    }
 }
 
 private func makeTileBakerTestSplat(center: SIMD3<Float>) -> GaussianSplat {
