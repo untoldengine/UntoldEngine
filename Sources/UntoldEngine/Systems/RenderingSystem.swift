@@ -184,6 +184,12 @@ func UpdateXRRenderingSystem(commandBuffer: MTLCommandBuffer, passDescriptor: MT
     // the pass forever, with no error). Mirrors executeXRSystemPass's once-before-the-eyes
     // block exactly; the stereo XR path already ran that once, so it must not run again here.
     if renderInfo.immersionStyle == .ar {
+        // Gated to AR, not the stereo XR path: UntoldEngineXR brackets its own beginFrame/endFrame
+        // once per frame around both eyes (UntoldEngineXR.swift); calling it again per-eye here
+        // would reset the ring slot's sample list and lose eye 0's passes. The AR path renders
+        // its single eye through this callback with no outer frame bracket of its own (see the
+        // note above), so it must start/end GPU pass timing here instead.
+        GPUPassTiming.shared.beginFrame(device: renderInfo.device)
         renderInfo.currentInFlightFrameSlot = acquireUniformFrameSlot()
         let loading = AssetLoadingGate.shared.isLoadingAny
         if !loading {
@@ -239,6 +245,10 @@ func UpdateXRRenderingSystem(commandBuffer: MTLCommandBuffer, passDescriptor: MT
         #endif
         needsFinalizeDestroys = true
         MemoryBudgetManager.shared.markUsed(entityIds: visibleEntityIdsAtSubmission)
+    }
+
+    if renderInfo.immersionStyle == .ar {
+        GPUPassTiming.shared.endFrame(commandBuffer)
     }
 }
 
