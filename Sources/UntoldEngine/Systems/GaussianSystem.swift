@@ -199,6 +199,19 @@ private func gaussianHZBInputs() -> (valid: Bool, texture: MTLTexture?) {
     return (valid, textureResources.hzbDepthPyramid ?? textureResources.depthMap)
 }
 
+/// Squared distance from `cameraPosition` to an entity's world-space position, used only to
+/// rank entities when the per-frame cap must drop some of them. An entity missing its transform
+/// sorts last (never normally the case for a registered Gaussian entity) rather than aborting
+/// the whole frame's sort.
+private func gaussianEntityDistanceSquared(_ entityId: EntityID, from cameraPosition: simd_float3) -> Float {
+    guard let worldTransform = scene.get(component: WorldTransformComponent.self, for: entityId) else {
+        return .greatestFiniteMagnitude
+    }
+    let translation = worldTransform.space.columns.3
+    let position = simd_float3(translation.x, translation.y, translation.z)
+    return simd_distance_squared(position, cameraPosition)
+}
+
 /// The head-centre matrices of one entity this frame, shared by the cull and the preprocess.
 private struct GaussianEntityFrameMatrices {
     let modelMatrix: simd_float4x4
@@ -828,9 +841,22 @@ public func executeGaussianPreprocess(_ commandBuffer: MTLCommandBuffer) {
 
     let transformId = getComponentId(for: WorldTransformComponent.self)
     let gaussianId = getComponentId(for: GaussianComponent.self)
-    let entities = queryEntitiesWithComponentIds([transformId, gaussianId], in: scene)
+    var entities = queryEntitiesWithComponentIds([transformId, gaussianId], in: scene)
     let workingSet = GaussianSharedWorkingSet.shared
     let frameSlot = min(renderInfo.currentInFlightFrameSlot, maxInFlightCommandBuffers - 1)
+
+    // Over the per-frame entity cap, the closest tiles must survive the cut, not whichever
+    // entities the ECS query happens to enumerate first — a tile-streamed scene with more
+    // concurrently-resident tiles than the cap would otherwise drop arbitrary, possibly
+    // nearby, tiles instead of the far ones.
+    if entities.count > Int(gaussianMaxEntitiesPerFrame) {
+        let effectiveCameraPosition = SceneRootTransform.shared.effectiveCameraPosition(cameraComponent.localPosition)
+        entities.sort {
+            gaussianEntityDistanceSquared($0, from: effectiveCameraPosition)
+                < gaussianEntityDistanceSquared($1, from: effectiveCameraPosition)
+        }
+    }
+
     guard !entities.isEmpty else {
         // Nothing stamps this slot's records this frame, so they are whatever an earlier scene
         // left: an empty order tells the draw pass to skip the frame instead of drawing them.
