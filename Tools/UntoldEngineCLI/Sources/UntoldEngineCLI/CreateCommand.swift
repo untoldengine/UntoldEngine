@@ -76,6 +76,9 @@ struct CreateCommand: AsyncParsableCommand {
     @Flag(name: .long, inversion: .prefixedNo, help: "Include debug information")
     var debug: Bool = true
 
+    @Flag(name: .long, help: "Download and install the Untold Engine Skills kit (Claude Code skills) into the new project")
+    var withSkills: Bool = false
+
     // MARK: - Execution
 
     func run() async throws {
@@ -254,6 +257,8 @@ struct CreateCommand: AsyncParsableCommand {
             printInfo("📁 Add your game assets to: \(gameDataPath.path)")
             print("")
 
+            try await installSkillsIfRequested(projectDir: result.xcodeProjectPath.deletingLastPathComponent())
+
             if confirm("Open project in Xcode?", default: true) {
                 NSWorkspace.shared.open(result.xcodeProjectPath)
             }
@@ -262,6 +267,32 @@ struct CreateCommand: AsyncParsableCommand {
             print("")
             throw CLIError.buildFailed(error.localizedDescription)
         }
+    }
+
+    /// Never fails project creation -- a missing network connection, a GitHub rate limit, or
+    /// the kit repo being unreachable should degrade to a manual-install hint, not break an
+    /// otherwise-successful `create`.
+    private func installSkillsIfRequested(projectDir: URL) async throws {
+        guard withSkills else {
+            printManualSkillsHint()
+            return
+        }
+
+        do {
+            let count = try await SkillsInstaller().install(into: projectDir)
+            printSuccess("Installed \(count) Claude Code skill\(count == 1 ? "" : "s") into .claude/skills")
+            printInfo("Restart Claude Code in this project directory to start using them.")
+        } catch {
+            printWarning("Could not install Claude Code skills automatically: \(error.localizedDescription)")
+            printManualSkillsHint()
+        }
+        print("")
+    }
+
+    private func printManualSkillsHint() {
+        printInfo("💡 This project has an empty .claude/skills/ folder. Install the free Untold Engine Skills kit to teach Claude Code how to build with this engine:")
+        printInfo("   https://github.com/untoldengine/UntoldEngineSkills#installing")
+        printInfo("   (or pass --with-skills next time you run `untoldengine create` to do this automatically)")
     }
 }
 

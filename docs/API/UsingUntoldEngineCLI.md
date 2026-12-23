@@ -95,6 +95,9 @@ untoldengine create CrossGame --platform multi --team-id ABCD1234EF
 | `--team-id` | Apple Developer Team ID | — |
 | `--optimization` | Optimization level (`none`, `speed`, `size`) | `none` |
 | `--debug / --no-debug` | Include debug information | yes |
+| `--with-skills` | Download and install the latest [Untold Engine Skills](https://github.com/untoldengine/UntoldEngineSkills) kit into the new project's `.claude/skills/` | off |
+
+`untoldengine create` always scaffolds an empty `.claude/skills/` folder (so you can drop in Claude Code skills manually later per that kit's `INSTALL.md`); `--with-skills` does that install for you as part of project creation. A download failure (no network, GitHub rate limit) never fails project creation — it falls back to printing the manual install link.
 
 ---
 
