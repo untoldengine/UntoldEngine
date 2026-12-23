@@ -97,7 +97,14 @@ untoldengine create CrossGame --platform multi --team-id ABCD1234EF
 | `--debug / --no-debug` | Include debug information | yes |
 | `--with-skills` | Download and install the latest [Untold Engine Skills](https://github.com/untoldengine/UntoldEngineSkills) kit into the new project's `.claude/skills/` | off |
 
-`untoldengine create` always scaffolds an empty `.claude/skills/` folder (so you can drop in Claude Code skills manually later per that kit's `INSTALL.md`); `--with-skills` does that install for you as part of project creation. A download failure (no network, GitHub rate limit) never fails project creation — it falls back to printing the manual install link.
+`untoldengine create` always scaffolds an empty `.claude/skills/` folder (so you can drop in Claude Code skills manually later per that kit's `INSTALL.md`); `--with-skills` does that install for you as part of project creation. Either way, `create` also asks interactively — "Do you want to install the Claude Skills to help working with the Untold Engine?" — unless `--with-skills` was already passed, in which case it installs without asking. A download failure (no network, GitHub rate limit) never fails project creation — it falls back to printing the manual install hint.
+
+If you said no at creation time, or are retrofitting an older project, install the kit later with:
+
+```bash
+cd MyGame
+untoldengine install claude-skills
+```
 
 ---
 
@@ -561,6 +568,30 @@ untoldengine assets install soccer --output ~/Projects/MyGame/GameData --force
 
 `assets install` auto-detects the `GameData` folder from the current
 directory, or use `--output` to point at it explicitly.
+
+---
+
+## Installing Claude Code Skills
+
+```bash
+# Run from the project root (the folder containing Package.swift)
+cd MyGame
+untoldengine install claude-skills
+
+# Or target a different project directory
+untoldengine install claude-skills --output ~/Projects/MyGame
+```
+
+Downloads the latest release of the [Untold Engine Skills](https://github.com/untoldengine/UntoldEngineSkills)
+kit and installs it into the project: the kit's `skills/` folder is copied
+into `.claude/skills/`, and `CLAUDE.untoldengine.md` is written as
+`CLAUDE.md` if the project doesn't already have one — an existing
+`CLAUDE.md` is never overwritten; merge the kit's content into it by hand
+in that case (see the kit's own `INSTALL.md`). Restart Claude Code in the
+project directory afterward to pick up the newly installed skills.
+
+`untoldengine create` also offers to do this for you — see `--with-skills`
+above.
 
 ---
 

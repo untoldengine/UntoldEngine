@@ -271,9 +271,15 @@ struct CreateCommand: AsyncParsableCommand {
 
     /// Never fails project creation -- a missing network connection, a GitHub rate limit, or
     /// the kit repo being unreachable should degrade to a manual-install hint, not break an
-    /// otherwise-successful `create`.
+    /// otherwise-successful `create`. `--with-skills` installs without asking; otherwise this
+    /// prompts so the step isn't silently skipped for someone who didn't know to pass the flag.
     private func installSkillsIfRequested(projectDir: URL) async throws {
-        guard withSkills else {
+        let shouldInstall = withSkills || confirm(
+            "Do you want to install the Claude Skills to help working with the Untold Engine?",
+            default: true
+        )
+
+        guard shouldInstall else {
             printManualSkillsHint()
             return
         }
@@ -291,8 +297,8 @@ struct CreateCommand: AsyncParsableCommand {
 
     private func printManualSkillsHint() {
         printInfo("💡 This project has an empty .claude/skills/ folder. Install the free Untold Engine Skills kit to teach Claude Code how to build with this engine:")
-        printInfo("   https://github.com/untoldengine/UntoldEngineSkills#installing")
-        printInfo("   (or pass --with-skills next time you run `untoldengine create` to do this automatically)")
+        printInfo("   untoldengine install claude-skills")
+        printInfo("   (or manually: https://github.com/untoldengine/UntoldEngineSkills#installing)")
     }
 }
 
