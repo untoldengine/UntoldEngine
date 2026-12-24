@@ -1,4 +1,11 @@
 # Changelog
+## v0.28.0 - 2026-12-23
+### 🐞 Fixes
+- [Patch] Fix texture collisions when cooking a streaming tile map (#1458) (8175da9…)
+### 📚 Docs
+- [Docs] Update Current Features with gizmo system and Gaussian tile streaming (#1459) (2965f48…)
+### 🚀 Features
+- [Feature] Add octree partitioning with hierarchical quadtree IDs to the Gaussian tile baker (#1456) (e840b68…)
 ## v0.27.0 - 2026-12-11
 ### 🐞 Fixes
 - [Patch] fall back to live first-responder check for text-field key gating (#1424) (a461ef9…)
