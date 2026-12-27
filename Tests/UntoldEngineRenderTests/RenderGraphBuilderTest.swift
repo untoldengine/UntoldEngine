@@ -1024,7 +1024,8 @@ final class RenderGraphBuilderTest: BaseRenderSetup {
             ("transparency", "wireframe"),
             ("wireframe", "spatialDebug"),
             ("spatialDebug", "muscleDebug"),
-            ("muscleDebug", "depthOfField"),
+            ("muscleDebug", "text"),
+            ("text", "depthOfField"),
             ("depthOfField", "chromatic"),
             ("chromatic", "bloomThreshold"),
             ("bloomThreshold", "precomp"),
@@ -1052,8 +1053,10 @@ final class RenderGraphBuilderTest: BaseRenderSetup {
         XCTAssertNotNil(graph["postProcessBypass"], "Bypass pass should exist when bypassPostProcessing is enabled")
         XCTAssertEqual(graph["muscleDebug"]?.dependencies, ["spatialDebug"],
                        "Muscle debug pass should depend on spatialDebug")
-        XCTAssertEqual(graph["postProcessBypass"]?.dependencies, ["muscleDebug"],
-                       "Bypass pass should depend on muscleDebug")
+        XCTAssertEqual(graph["text"]?.dependencies, ["muscleDebug"],
+                       "Text pass should depend on muscleDebug")
+        XCTAssertEqual(graph["postProcessBypass"]?.dependencies, ["text"],
+                       "Bypass pass should depend on text")
         XCTAssertNotNil(graph["look"], "Look pass should exist when bypassing post-processing")
         XCTAssertNotNil(graph["fxaa"], "FXAA pass should exist when bypassing post-processing")
         XCTAssertNotNil(graph["outputTransform"], "Output transform should exist when bypassing post-processing")
@@ -1442,14 +1445,14 @@ final class RenderGraphBuilderTest: BaseRenderSetup {
 
         let (graph, _) = try buildGameModeGraph()
 
-        XCTAssertEqual(graph["test.beforePostProcess"]?.dependencies, ["muscleDebug"])
+        XCTAssertEqual(graph["test.beforePostProcess"]?.dependencies, ["text"])
         XCTAssertEqual(graph["depthOfField"]?.dependencies, ["test.beforePostProcess"],
                        "Post-processing should start after beforePostProcess extension passes")
 
         let sorted = try topologicalSortGraph(graph: graph)
         let order = sorted.map(\.id)
         assertTopologicalConstraints(order: order, constraints: [
-            ("muscleDebug", "test.beforePostProcess"),
+            ("text", "test.beforePostProcess"),
             ("test.beforePostProcess", "depthOfField"),
         ])
     }

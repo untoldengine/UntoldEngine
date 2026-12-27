@@ -791,6 +791,47 @@ public class AreaLightComponent: Component {
     public required init() {}
 }
 
+/// Where a Text component's glyphs are anchored: a billboard in the 3D scene, or a fixed
+/// pixel position on screen (a HUD/UI label, unaffected by camera movement).
+public enum TextPlacementMode: CaseIterable, Sendable {
+    case worldSpace
+    case screenSpace
+}
+
+public class TextComponent: Component {
+    public var text: String = "" {
+        didSet { isDirty = true }
+    }
+
+    public var fontAsset: String = ""
+    public var color: simd_float4 = .init(1, 1, 1, 1) {
+        didSet { isDirty = true }
+    }
+
+    public var size: Float = 1.0 {
+        didSet { isDirty = true }
+    }
+
+    public var fontAtlas: FontAtlasAsset? {
+        didSet { isDirty = true }
+    }
+
+    public var placementMode: TextPlacementMode = .worldSpace
+    /// Pixel coordinates, top-left origin, y-down -- the baseline anchor when
+    /// placementMode is .screenSpace. Ignored in .worldSpace (the entity's own
+    /// world-space transform is used instead).
+    public var screenPosition: simd_float2 = .zero
+
+    /// True when `cachedInstanceBuffer` no longer reflects text/color/size/fontAtlas and the
+    /// text render pass needs to rebuild it. Placement (placementMode/screenPosition) doesn't
+    /// affect glyph layout, so changing those alone doesn't dirty the cache.
+    var isDirty: Bool = true
+    var cachedInstanceBuffer: MTLBuffer?
+    var cachedInstanceCount: Int = 0
+
+    public required init() {}
+}
+
 public class ScenegraphComponent: Component {
     var parent: EntityID = .invalid
     var level: Int = 0 // level 0 means no parent

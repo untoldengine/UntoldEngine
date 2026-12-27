@@ -280,6 +280,7 @@ let gameModeReservedPassIDs: Set<String> = [
     "wireframe",
     "spatialDebug",
     "muscleDebug",
+    "text",
     "gaussian",
     "postProcessBypass",
     "postProcessDisabledBypass",
@@ -464,12 +465,20 @@ private func buildGameModeGraphWithCompilation() throws -> CompiledRenderGraphRe
     )
     builder.addPass(muscleDebugPass)
 
+    // World-space SDF text labels, on top of the debug overlays.
+    let textPass = RenderPass(
+        id: "text",
+        dependencies: [muscleDebugPass.id],
+        execute: RenderPasses.textExecution
+    )
+    builder.addPass(textPass)
+
     // Gaussian pass depends on the model pass and the occluder shells - it snapshots the opaque
     // depth they wrote to occlude splats.
     let gaussianPass = RenderPass(id: "gaussian", dependencies: ["model", "meshOccluderShell"], execute: RenderPasses.gaussianExecution)
     builder.addPass(gaussianPass)
 
-    let beforePostProcessID = builder.resolveStage(.beforePostProcess, after: muscleDebugPass.id) ?? muscleDebugPass.id
+    let beforePostProcessID = builder.resolveStage(.beforePostProcess, after: textPass.id) ?? textPass.id
 
     let postProcessID: String
     if bypassPostProcessing {

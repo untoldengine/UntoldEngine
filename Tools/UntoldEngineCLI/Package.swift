@@ -41,6 +41,7 @@ let package = Package(
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "UntoldEngine", package: "UntoldEngine"),
                 .product(name: "UntoldEngineMeshCook", package: "UntoldEngine"),
+                .product(name: "UntoldEngineFontCook", package: "UntoldEngine"),
             ],
             resources: [.process("Resources")],
             swiftSettings: [.swiftLanguageMode(.v5)]

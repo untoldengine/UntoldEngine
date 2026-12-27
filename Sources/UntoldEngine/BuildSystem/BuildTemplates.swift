@@ -1495,7 +1495,7 @@ import Foundation
         │   ├── Scenes/                 # .untoldscene files
         │   ├── Scripts/                 # USC scripts (.uscript)
         │   ├── Models/                  # cooked models (.untoldpack)
-        │   ├── Textures/  Animations/  Gaussians/  StreamModels/  Shaders/  LUT/
+        │   ├── Textures/  Animations/  Gaussians/  StreamModels/  Shaders/  LUT/  Fonts/
         ├── Resources/                 # artist sources (.blend, .usd, references) -- never bundled
         ├── Docs/                      # design notes, decisions -- whatever you want written down
         └── Sources/

@@ -26,6 +26,7 @@ let knownResourceDirectories: Set<String> = [
     "Textures",
     "LUT",
     "Shaders",
+    "Fonts",
 ]
 
 public final class LoadingSystem: @unchecked Sendable {
@@ -125,6 +126,7 @@ public func getResourceURL(resourceName: String, ext: String, subName: String?) 
         ["Scenes", "\(resourceName).\(ext)"],
         ["Textures", "\(resourceName).\(ext)"],
         ["LUT", "\(resourceName).\(ext)"],
+        ["Fonts", "\(resourceName).\(ext)"],
     ]
     searchPaths.append(contentsOf: subResourceSearchPaths(subName: subName, resourceName: resourceName, ext: ext))
 
@@ -150,6 +152,7 @@ public func getResourceURL(resourceName: String, ext: String, subName: String?) 
             ["Scenes", "\(resourceName).\(ext)"],
             ["Textures", "\(resourceName).\(ext)"],
             ["LUT", "\(resourceName).\(ext)"],
+            ["Fonts", "\(resourceName).\(ext)"],
         ] + subResourceSearchPaths(subName: subName, resourceName: resourceName, ext: ext)
 
         for components in searchPaths {

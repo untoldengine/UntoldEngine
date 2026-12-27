@@ -795,6 +795,30 @@ typedef enum{
     lightVisualPassModelMatrixIndex,
 }LightVisualBufferIndices;
 
+/// One procedurally-quadded SDF glyph. localOffsetAndSize is in billboard-local space
+/// (xy = bottom-left corner, baseline-relative; zw = quad width/height); uvRect is the
+/// glyph's cell in the atlas (xy = top-left origin, zw = width/height), both normalized [0,1].
+typedef struct{
+    simd_float4 localOffsetAndSize;
+    simd_float4 uvRect;
+    simd_float4 color;
+}TextGlyphInstance;
+
+typedef enum{
+    textPassGlyphInstanceIndex = 0, // TextGlyphInstance[]
+    textPassEntityPositionIndex,    // float3, world-space anchor
+    textPassViewMatrixIndex,
+    textPassProjMatrixIndex,
+    textPassBillboardRightIndex,    // float3, look-at billboard axis (CPU-computed per entity)
+    textPassBillboardUpIndex,       // float3, look-at billboard axis (CPU-computed per entity)
+}TextPassBufferIndices;
+
+typedef enum{
+    textScreenPassGlyphInstanceIndex = 0, // TextGlyphInstance[] (same struct as world-space text)
+    textScreenPassAnchorIndex,            // float2, pixel coordinates, top-left origin
+    textScreenPassViewportIndex,          // float2, pixels (renderInfo.viewPort)
+}TextScreenPassBufferIndices;
+
 typedef enum{
     frustumCullingPassPlanesIndex,
     frustumCullingPassVisibilityIndex,

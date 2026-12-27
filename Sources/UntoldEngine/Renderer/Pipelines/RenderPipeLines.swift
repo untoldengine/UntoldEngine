@@ -1254,6 +1254,40 @@ public func InitWireframePipeline() -> RenderPipeline? {
     )
 }
 
+public func InitTextPipeline() -> RenderPipeline? {
+    CreatePipeline(
+        vertexShader: "vertexTextShader",
+        fragmentShader: "fragmentTextShader",
+        vertexDescriptor: createTextVertexDescriptor(),
+        colorFormats: [wf.sceneColor],
+        depthFormat: renderInfo.depthPixelFormat,
+        depthCompareFunction: .lessEqual,
+        // World-space text is a real object in the scene (unlike the screen-space HUD
+        // pipeline below), so it needs a real depth write: on visionOS the compositor
+        // reprojects each eye's frame for head-motion latency using depth, and content
+        // that writes none isn't reprojected correctly -- it visibly drifts from its
+        // anchor as the head moves, even though its clip-space position was computed
+        // correctly at render time.
+        depthEnabled: true,
+        blendMode: .alphaStraight,
+        name: "Text Pipeline"
+    )
+}
+
+public func InitTextScreenPipeline() -> RenderPipeline? {
+    CreatePipeline(
+        vertexShader: "vertexTextScreenShader",
+        fragmentShader: "fragmentTextShader",
+        vertexDescriptor: createTextVertexDescriptor(),
+        colorFormats: [wf.sceneColor],
+        depthFormat: renderInfo.depthPixelFormat,
+        depthCompareFunction: .always,
+        depthEnabled: false,
+        blendMode: .alphaStraight,
+        name: "Text Screen Pipeline"
+    )
+}
+
 public func InitWireframeOcclusionDepthPipeline() -> RenderPipeline? {
     CreatePipeline(
         vertexShader: "vertexModelShader",
@@ -1351,6 +1385,8 @@ public func DefaultPipeLines() -> [(RenderPipelineType, RenderPipelineInitBlock)
         (.transparency, InitTransparencyPipeline),
         (.wireframe, InitWireframePipeline),
         (.meshOccluderShell, InitMeshOccluderShellPipeline),
+        (.text, InitTextPipeline),
+        (.textScreen, InitTextScreenPipeline),
     ]
 }
 

@@ -557,6 +557,41 @@ required.
 
 ---
 
+## Baking a Font
+
+`untoldengine font-bake` rasterizes a font via CoreText into a single-channel
+signed-distance-field glyph atlas, for the engine's text rendering (see
+[Using Text Rendering](UsingTextRendering.md)):
+
+```bash
+untoldengine font-bake --font Fonts/Inter-Regular.ttf --output GameData/Fonts
+
+# A different charset, name, and rasterization size
+untoldengine font-bake --font /System/Library/Fonts/Helvetica.ttc \
+  --output GameData/Fonts --name Helvetica --point-size 64 \
+  --charset "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+```
+
+This writes `<name>.utex` (the SDF atlas, with a full mip chain) and
+`<name>.fontmetrics.json` (glyph metrics) into `--output`, using the font's
+sanitized family name unless `--name` is given.
+
+| Flag | Description | Default |
+|---|---|---|
+| `--font <path>` | A `.ttf`/`.otf`/`.ttc` font file | — |
+| `--output <path>` | Directory to write `<name>.utex`/`<name>.fontmetrics.json` into | — |
+| `--name <name>` | Base filename for the output pair | font's family name |
+| `--point-size <f>` | Point size the font is rasterized at before computing the SDF | `48` |
+| `--spread <f>` | Signed-distance spread, in output atlas pixels | `8` |
+| `--supersample <n>` | Oversampling factor used while computing the distance field | `4` |
+| `--cell-size <n>` | Square atlas cell edge in pixels | auto-sized to the largest glyph |
+| `--charset <chars>` | Characters to bake, in the order they're written to the atlas | printable ASCII (`0x20`–`0x7E`) |
+
+Like other cooked assets, the result resolves from `GameData/Fonts/` (or any
+`assetBasePath`-relative location) by filename, without an extension.
+
+---
+
 ## Partitioning Scenes into Streaming Tiles
 
 For large outdoor scenes, `export-tiles` partitions a USD/USDZ/`.blend` scene into
@@ -680,7 +715,8 @@ MyGame/
 │   ├── Gaussians/
 │   ├── Textures/
 │   ├── Shaders/
-│   └── LUT/
+│   ├── LUT/
+│   └── Fonts/
 ├── Resources/
 ├── Docs/
 └── Sources/

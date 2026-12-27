@@ -68,6 +68,11 @@ let package = Package(
         // that cook assets (the CLI, an editor), not for the apps that load them.
         .library(name: "UntoldEngineMeshCook", targets: ["UntoldEngineMeshCook"]),
 
+        // Cook-time font work: bakes a font into an SDF glyph atlas + metrics via
+        // CoreText. For tools that cook assets (the CLI, an editor), not for the
+        // apps that load them.
+        .library(name: "UntoldEngineFontCook", targets: ["UntoldEngineFontCook"]),
+
         // NOTE: Demo executables are intentionally NOT declared as products so they
         // stay hidden from consumers of the package. SwiftPM creates implicit
         // products for executable targets in the root package, so they remain
@@ -141,6 +146,16 @@ let package = Package(
             name: "UntoldEngineMeshCook",
             dependencies: ["UntoldEngine", "CMeshOptimizer"],
             path: "Sources/UntoldEngineMeshCook",
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+
+        // The cook's font work. A module of its own for the same reason as
+        // UntoldEngineMeshCook: CoreText/CoreGraphics glyph rasterization is a
+        // cook-time-only concern, not something the runtime UntoldEngine target needs.
+        .target(
+            name: "UntoldEngineFontCook",
+            dependencies: ["UntoldEngine"],
+            path: "Sources/UntoldEngineFontCook",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
 
@@ -296,14 +311,14 @@ let package = Package(
         ),
         .testTarget(
             name: "UntoldEngineTests",
-            dependencies: ["UntoldEngine", "UntoldEngineMeshCook", "UntoldEngineShaderSupport"],
+            dependencies: ["UntoldEngine", "UntoldEngineMeshCook", "UntoldEngineFontCook", "UntoldEngineShaderSupport"],
             path: "Tests/UntoldEngineTests",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         // Render-specific test target
         .testTarget(
             name: "UntoldEngineRenderTests",
-            dependencies: ["UntoldEngine", "UntoldEngineMeshCook"],
+            dependencies: ["UntoldEngine", "UntoldEngineMeshCook", "UntoldEngineFontCook"],
             path: "Tests/UntoldEngineRenderTests",
             exclude: ["Resources/compare_psnr.py"],
             resources: [

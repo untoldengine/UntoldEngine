@@ -311,8 +311,10 @@ final class TransparencyRenderGraphTests: BaseRenderSetup {
 
         XCTAssertNotNil(graph["transparency"],
                         "Transparency pass should exist when bypassing post-processing")
-        XCTAssertEqual(graph["postProcessBypass"]?.dependencies, ["muscleDebug"],
-                       "Bypass pass should depend on muscleDebug, the last debug overlay")
+        XCTAssertEqual(graph["postProcessBypass"]?.dependencies, ["text"],
+                       "Bypass pass should depend on text, the last overlay")
+        XCTAssertEqual(graph["text"]?.dependencies, ["muscleDebug"],
+                       "Text pass should draw on top of muscleDebug")
         XCTAssertEqual(graph["muscleDebug"]?.dependencies, ["spatialDebug"],
                        "Muscle debug overlay should draw on top of spatialDebug")
     }

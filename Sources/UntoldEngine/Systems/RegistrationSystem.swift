@@ -170,6 +170,10 @@ private func registerComponentCleanupHandlers() {
         removeEntityLight(entityId: entityId)
     }
 
+    ComponentRegistry.register(componentType: TextComponent.self, handlerId: "text", priority: 30) { entityId in
+        removeEntityText(entityId: entityId)
+    }
+
     ComponentRegistry.register(componentType: StaticBatchComponent.self, handlerId: "staticBatch", priority: 30) { entityId in
         removeEntityStaticBatch(entityId: entityId)
     }
@@ -1405,7 +1409,7 @@ private func loadAndInstallColorGradeLUT(
 ///
 /// `fallbackExtension` covers call sites (like setColorGradeLUT) that historically
 /// defaulted to a fixed extension when none was given at all.
-private func resolveAssetFilenameExtension(
+func resolveAssetFilenameExtension(
     _ filename: String,
     _ withExtension: String?,
     fallbackExtension: String = ""
@@ -4113,6 +4117,14 @@ func removeEntityLight(entityId: EntityID) {
 
     if scene.get(component: AreaLightComponent.self, for: entityId) != nil {
         scene.remove(component: AreaLightComponent.self, from: entityId)
+    }
+}
+
+func removeEntityText(entityId: EntityID) {
+    if let textComponent = scene.get(component: TextComponent.self, for: entityId) {
+        textComponent.fontAtlas = nil
+        textComponent.cachedInstanceBuffer = nil
+        scene.remove(component: TextComponent.self, from: entityId)
     }
 }
 
