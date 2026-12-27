@@ -39,7 +39,11 @@ public enum UntoldFontCooker {
         let layout = try UntoldFontAtlasPacker.pack(bboxes: bboxes, spread: options.spread, cellSizeOverride: options.cellSize)
         let rasterSize = layout.cellSize * options.supersample
 
-        var atlasPixels = [UInt16](repeating: 0, count: layout.atlasWidthPx * layout.atlasHeightPx)
+        // 0xFFFF decodes to the maximum positive (outside) distance -- fully transparent -- so
+        // the gutter between cells, and any unused atlas area past the last cell, stays safely
+        // invisible if ever sampled. 0 (the naive default) would decode to the *most inside*
+        // distance and render as solid opaque ink, which is exactly wrong for empty space.
+        var atlasPixels = [UInt16](repeating: 0xFFFF, count: layout.atlasWidthPx * layout.atlasHeightPx)
         var glyphMetrics: [UntoldFontGlyphMetrics] = []
         glyphMetrics.reserveCapacity(glyphInfos.count)
 

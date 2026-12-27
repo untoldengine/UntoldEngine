@@ -60,38 +60,87 @@ public struct UntoldFontMetrics: Codable, Sendable {
 }
 
 enum UntoldFontAtlasWriter {
-    /// Writes `pixels` (row-major, top-down, `width * height` entries) as a single-mip,
-    /// r16Unorm `.utex` file.
+    /// Writes `pixels` (row-major, top-down, `width * height` entries) as a full-mip-chain,
+    /// r16Unorm `.utex` file. A mip chain is required, not optional: a text label viewed from
+    /// a distance minifies this texture, and without mips the GPU has no properly pre-filtered
+    /// smaller version to sample -- it aliases against mip 0's full-resolution texels, which
+    /// shows up as moiré-like lines at the high-contrast cell/glyph edges, worse the farther
+    /// away (more minified) the label is.
     static func writeAtlas(pixels: [UInt16], width: Int, height: Int, to url: URL) throws {
         precondition(pixels.count == width * height, "pixel buffer must match width*height")
 
-        let payloadByteSize = UInt32(pixels.count * 2)
-        let mipEntry = NativeTexMipEntry(
-            byteOffset: 0,
-            byteSize: payloadByteSize,
-            widthPx: UInt32(width),
-            heightPx: UInt32(height)
-        )
+        let chain = mipChain(basePixels: pixels, width: width, height: height)
+
+        let payloadWriter = UntoldBinaryWriter()
+        var mipEntries: [NativeTexMipEntry] = []
+        for level in chain {
+            payloadWriter.align(to: NativeTexFormat.payloadAlignment)
+            let byteOffset = UInt32(payloadWriter.count)
+            for value in level.pixels {
+                payloadWriter.writeUInt16LE(value)
+            }
+            mipEntries.append(NativeTexMipEntry(
+                byteOffset: byteOffset,
+                byteSize: UInt32(level.pixels.count * 2),
+                widthPx: UInt32(level.width),
+                heightPx: UInt32(level.height)
+            ))
+        }
+
         let header = NativeTexHeader(
             width: UInt32(width),
             height: UInt32(height),
-            mipCount: 1,
+            mipCount: UInt32(chain.count),
             pixelFormat: NativeTexFormat.r16UnormPixelFormat,
             blockWidth: 1,
             blockHeight: 1,
-            payloadOffset: NativeTexFormat.payloadOffset(mipCount: 1),
-            totalPayloadSize: payloadByteSize
+            payloadOffset: NativeTexFormat.payloadOffset(mipCount: chain.count),
+            totalPayloadSize: UInt32(payloadWriter.count)
         )
 
         let writer = UntoldBinaryWriter()
         header.encode(to: writer)
-        mipEntry.encode(to: writer)
-        writer.align(to: NativeTexFormat.payloadAlignment)
-        for value in pixels {
-            writer.writeUInt16LE(value)
+        for entry in mipEntries {
+            entry.encode(to: writer)
         }
+        writer.align(to: NativeTexFormat.payloadAlignment)
+        writer.writeData(payloadWriter.data)
 
         try writer.data.write(to: url, options: .atomic)
+    }
+
+    /// Mip 0 (the original pixels) followed by successive 2x2 box-filter halvings down to 1x1.
+    /// Box-filtering the encoded distance values directly (rather than, say, re-running the SDF
+    /// generator at each size) is appropriate here because those values vary smoothly away from
+    /// glyph edges -- unlike a raw binary coverage mask, which would alias badly under naive
+    /// downsampling.
+    private static func mipChain(basePixels: [UInt16], width: Int, height: Int) -> [(pixels: [UInt16], width: Int, height: Int)] {
+        var chain: [(pixels: [UInt16], width: Int, height: Int)] = [(basePixels, width, height)]
+        var currentPixels = basePixels
+        var currentWidth = width
+        var currentHeight = height
+
+        while currentWidth > 1 || currentHeight > 1 {
+            let nextWidth = max(1, currentWidth / 2)
+            let nextHeight = max(1, currentHeight / 2)
+            var nextPixels = [UInt16](repeating: 0, count: nextWidth * nextHeight)
+            for y in 0 ..< nextHeight {
+                let y0 = min(y * 2, currentHeight - 1)
+                let y1 = min(y * 2 + 1, currentHeight - 1)
+                for x in 0 ..< nextWidth {
+                    let x0 = min(x * 2, currentWidth - 1)
+                    let x1 = min(x * 2 + 1, currentWidth - 1)
+                    let sum = UInt32(currentPixels[y0 * currentWidth + x0]) + UInt32(currentPixels[y0 * currentWidth + x1])
+                        + UInt32(currentPixels[y1 * currentWidth + x0]) + UInt32(currentPixels[y1 * currentWidth + x1])
+                    nextPixels[y * nextWidth + x] = UInt16(sum / 4)
+                }
+            }
+            chain.append((nextPixels, nextWidth, nextHeight))
+            currentPixels = nextPixels
+            currentWidth = nextWidth
+            currentHeight = nextHeight
+        }
+        return chain
     }
 
     static func writeMetrics(_ metrics: UntoldFontMetrics, to url: URL) throws {

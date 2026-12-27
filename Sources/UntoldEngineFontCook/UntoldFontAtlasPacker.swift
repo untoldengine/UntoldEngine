@@ -60,19 +60,27 @@ enum UntoldFontAtlasPacker {
         let columns = max(Int(Double(glyphCount).squareRoot().rounded(.up)), 1)
         let rows = max(Int((Double(glyphCount) / Double(columns)).rounded(.up)), 1)
 
+        // Real empty space between cells (not exposed in the UV rect, which still only spans
+        // `cellSize`), so no filtering footprint -- plain bilinear, or the wider taps some
+        // platforms' foveated/upscaled rendering uses -- can ever reach a neighboring glyph's
+        // data. A thin runtime UV inset alone wasn't enough margin on visionOS; this is the
+        // robust fix recommended for SDF atlases generally.
+        let gutter = max(padding, 2)
+        let stride = cellSize + gutter
+
         func roundUpToMultiple(_ value: Int, of multiple: Int) -> Int {
             let remainder = value % multiple
             return remainder == 0 ? value : value + (multiple - remainder)
         }
-        let atlasWidthPx = roundUpToMultiple(columns * cellSize, of: 4)
-        let atlasHeightPx = roundUpToMultiple(rows * cellSize, of: 4)
+        let atlasWidthPx = roundUpToMultiple(columns * stride - gutter, of: 4)
+        let atlasHeightPx = roundUpToMultiple(rows * stride - gutter, of: 4)
 
         var glyphs: [PackedGlyph] = []
         glyphs.reserveCapacity(glyphCount)
         for (index, bbox) in bboxes.enumerated() {
             let column = index % columns
             let row = index / columns
-            glyphs.append(PackedGlyph(codepoint: bbox.codepoint, originX: column * cellSize, originY: row * cellSize))
+            glyphs.append(PackedGlyph(codepoint: bbox.codepoint, originX: column * stride, originY: row * stride))
         }
 
         return Layout(

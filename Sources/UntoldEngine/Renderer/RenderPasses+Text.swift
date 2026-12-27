@@ -94,16 +94,28 @@ public extension RenderPasses {
            pipeline.success, let pipelineState = pipeline.pipelineState
         {
             renderEncoder.setRenderPipelineState(pipelineState)
+            renderEncoder.setDepthStencilState(pipeline.depthState)
 
             var viewMatrix = SceneRootTransform.shared.effectiveViewMatrix(cameraComponent.viewSpace)
             var projectionMatrix = renderInfo.perspectiveSpace
             renderEncoder.setVertexBytes(&viewMatrix, length: MemoryLayout<simd_float4x4>.stride, index: Int(textPassViewMatrixIndex.rawValue))
             renderEncoder.setVertexBytes(&projectionMatrix, length: MemoryLayout<simd_float4x4>.stride, index: Int(textPassProjMatrixIndex.rawValue))
 
+            // Look-at billboard: face each label toward the camera's *position*, not its
+            // current look direction, so rotating your head in place (camera position
+            // unchanged) doesn't reorient the text -- only actually moving does.
+            let cameraTranslation = simd_inverse(viewMatrix).columns.3
+            let cameraWorldPosition = simd_float3(cameraTranslation.x, cameraTranslation.y, cameraTranslation.z)
+
             for draw in worldDraws {
                 var entityPosition = draw.entityPosition
+                let (right, up) = billboardAxes(cameraPosition: cameraWorldPosition, entityPosition: entityPosition)
+                var billboardRight = right
+                var billboardUp = up
                 renderEncoder.setVertexBuffer(draw.instanceBuffer, offset: 0, index: Int(textPassGlyphInstanceIndex.rawValue))
                 renderEncoder.setVertexBytes(&entityPosition, length: MemoryLayout<simd_float3>.stride, index: Int(textPassEntityPositionIndex.rawValue))
+                renderEncoder.setVertexBytes(&billboardRight, length: MemoryLayout<simd_float3>.stride, index: Int(textPassBillboardRightIndex.rawValue))
+                renderEncoder.setVertexBytes(&billboardUp, length: MemoryLayout<simd_float3>.stride, index: Int(textPassBillboardUpIndex.rawValue))
                 renderEncoder.setFragmentTexture(draw.texture, index: 0)
                 renderEncoder.drawPrimitivesTracked(
                     type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: draw.instanceCount, category: .other
@@ -116,6 +128,10 @@ public extension RenderPasses {
            pipeline.success, let pipelineState = pipeline.pipelineState
         {
             renderEncoder.setRenderPipelineState(pipelineState)
+            // Explicit, not inherited: the world-space block above may have just bound a
+            // depth-write-enabled state, and this HUD pipeline must stay always-on-top
+            // (no depth test) regardless of draw order within this encoder.
+            renderEncoder.setDepthStencilState(pipeline.depthState)
 
             var viewportSize = renderInfo.viewPort
             renderEncoder.setVertexBytes(&viewportSize, length: MemoryLayout<simd_float2>.stride, index: Int(textScreenPassViewportIndex.rawValue))
@@ -165,23 +181,58 @@ public extension RenderPasses {
     /// this unchanged, the only difference is how the final position becomes NDC).
     private static func glyphInstances(for textComponent: TextComponent, fontAtlas: FontAtlasAsset) -> [TextGlyphInstance] {
         let scale = textComponent.size / fontAtlas.metrics.pointSize
+        // The UV rect baked per glyph spans its whole square atlas cell (uniform grid packer),
+        // not just the tight ink bounding box -- the quad must match that same square shape, or
+        // narrow glyphs ("l", "i", ".") get a square chunk of atlas squeezed into a thin
+        // rectangle and come out badly distorted. The cell's ink starts at (padding, padding)
+        // within it, so shifting the quad's origin back by padding keeps the ink lined up at the
+        // correct bearing/advance position; the padding margin itself is transparent (outside
+        // every glyph's SDF) and simply discards in the fragment shader.
+        let cellSize = Float(fontAtlas.metrics.cellSize) * scale
+        let padding = Float(fontAtlas.metrics.padding) * scale
+        // Cells are packed edge to edge with no gutter between them, so bilinear filtering
+        // sampled exactly at a cell's boundary blends in a texel from the *next* glyph's cell --
+        // visible as a seam right at the cell edge (a vertical line, since atlas U maps to
+        // screen-space X). Insetting the sampled UV rect by half a texel keeps every sample
+        // inside the glyph's own cell; it only trims into the already-transparent padding
+        // margin, never the ink.
+        let halfTexelU = 0.5 / Float(fontAtlas.metrics.atlasWidthPx)
+        let halfTexelV = 0.5 / Float(fontAtlas.metrics.atlasHeightPx)
         var cursorX: Float = 0
         var instances: [TextGlyphInstance] = []
         instances.reserveCapacity(textComponent.text.unicodeScalars.count)
         for scalar in textComponent.text.unicodeScalars {
             guard let glyph = fontAtlas.glyphsByCodepoint[scalar.value] else { continue }
 
-            let originX = cursorX + glyph.bearingX * scale
-            let originY = glyph.bearingY * scale
-            let width = glyph.bboxWidth * scale
-            let height = glyph.bboxHeight * scale
+            let originX = cursorX + glyph.bearingX * scale - padding
+            let originY = glyph.bearingY * scale - padding
             instances.append(TextGlyphInstance(
-                localOffsetAndSize: simd_float4(originX, originY, width, height),
-                uvRect: simd_float4(glyph.uvOriginX, glyph.uvOriginY, glyph.uvWidth, glyph.uvHeight),
+                localOffsetAndSize: simd_float4(originX, originY, cellSize, cellSize),
+                uvRect: simd_float4(
+                    glyph.uvOriginX + halfTexelU, glyph.uvOriginY + halfTexelV,
+                    glyph.uvWidth - 2 * halfTexelU, glyph.uvHeight - 2 * halfTexelV
+                ),
                 color: textComponent.color
             ))
             cursorX += glyph.advanceWidth * scale
         }
         return instances
+    }
+
+    /// A look-at billboard's right/up axes: derived from the camera's *position* relative to
+    /// the entity, not from the camera's current orientation. This is the part that must not
+    /// change when the viewer simply rotates in place -- only when they actually move.
+    private static func billboardAxes(cameraPosition: simd_float3, entityPosition: simd_float3) -> (right: simd_float3, up: simd_float3) {
+        let worldUp = simd_float3(0, 1, 0)
+        var forward = cameraPosition - entityPosition
+        let lengthSquared = simd_length_squared(forward)
+        forward = lengthSquared > 1e-10 ? forward / sqrt(lengthSquared) : simd_float3(0, 0, 1)
+
+        // Looking straight up/down at the entity: worldUp and forward are parallel, so their
+        // cross product degenerates. Fall back to a different reference axis in that case.
+        let referenceUp = abs(simd_dot(forward, worldUp)) > 0.999 ? simd_float3(0, 0, 1) : worldUp
+        let right = simd_normalize(simd_cross(referenceUp, forward))
+        let up = simd_cross(forward, right)
+        return (right, up)
     }
 }

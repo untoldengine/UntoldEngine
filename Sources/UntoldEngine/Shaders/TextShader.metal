@@ -35,7 +35,9 @@ vertex TextVertexOut vertexTextShader(
     const device TextGlyphInstance *instances [[buffer(textPassGlyphInstanceIndex)]],
     constant float3 &entityPosition [[buffer(textPassEntityPositionIndex)]],
     constant float4x4 &viewMatrix [[buffer(textPassViewMatrixIndex)]],
-    constant float4x4 &projectionMatrix [[buffer(textPassProjMatrixIndex)]])
+    constant float4x4 &projectionMatrix [[buffer(textPassProjMatrixIndex)]],
+    constant float3 &billboardRight [[buffer(textPassBillboardRightIndex)]],
+    constant float3 &billboardUp [[buffer(textPassBillboardUpIndex)]])
 {
     TextGlyphInstance glyph = instances[instanceId];
     float2 corner = textQuadCorner(vertexId);
@@ -44,11 +46,13 @@ vertex TextVertexOut vertexTextShader(
     // bounding box -- no flip needed here.
     float2 localPos = glyph.localOffsetAndSize.xy + corner * glyph.localOffsetAndSize.zw;
 
-    // Camera right/up extracted from the view matrix (same trick as the old light-icon
-    // billboard shader) so the whole string faces the camera as one rigid block.
-    float3 right = float3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
-    float3 up = float3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
-    float3 worldPosition = entityPosition + right * localPos.x + up * localPos.y;
+    // billboardRight/Up are computed on the CPU from the camera's *position* relative to this
+    // entity (a "look-at" billboard), not from the view matrix's rotation -- rotating the view
+    // (turning your head in place, camera position unchanged) must not reorient the quad, only
+    // translating the camera should. Deriving right/up from the view matrix's rows instead
+    // (the camera's current look direction) made the text visibly swing/rotate from head
+    // rotation alone, pivoting around whichever glyph sat at the local origin.
+    float3 worldPosition = entityPosition + billboardRight * localPos.x + billboardUp * localPos.y;
 
     TextVertexOut out;
     out.position = projectionMatrix * viewMatrix * float4(worldPosition, 1.0);
@@ -87,13 +91,18 @@ fragment float4 fragmentTextShader(
     TextVertexOut in [[stage_in]],
     texture2d<float, access::sample> atlas [[texture(0)]])
 {
-    constexpr sampler atlasSampler(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
+    // mip_filter::linear matters here, not just mag/min: a label viewed from far away
+    // minifies this texture, and the atlas now carries a real mip chain (see
+    // UntoldFontAtlasWriter) specifically so the GPU can blend a properly pre-filtered
+    // smaller mip instead of aliasing against mip 0's full-resolution texels -- that aliasing
+    // showed up as moiré-like lines at the cell/glyph edges, worse the more minified the label.
+    constexpr sampler atlasSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::clamp_to_edge);
     float distance = atlas.sample(atlasSampler, in.uv).r;
 
     // The atlas encodes signed distance as 0.5 == the glyph edge, with values ABOVE 0.5
     // outside the ink (positiveOutside convention) -- so alpha is highest BELOW 0.5. A
     // one-texel-wide smoothstep around the edge, scaled by the sampled derivative, keeps
-    // it antialiased at any on-screen size without mipmaps.
+    // it antialiased at any on-screen size on top of the mip-filtered base sample.
     float edgeWidth = max(fwidth(distance), 1e-5);
     float alpha = smoothstep(0.5 + edgeWidth, 0.5 - edgeWidth, distance);
 

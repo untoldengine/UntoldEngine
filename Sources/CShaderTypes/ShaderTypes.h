@@ -809,6 +809,8 @@ typedef enum{
     textPassEntityPositionIndex,    // float3, world-space anchor
     textPassViewMatrixIndex,
     textPassProjMatrixIndex,
+    textPassBillboardRightIndex,    // float3, look-at billboard axis (CPU-computed per entity)
+    textPassBillboardUpIndex,       // float3, look-at billboard axis (CPU-computed per entity)
 }TextPassBufferIndices;
 
 typedef enum{

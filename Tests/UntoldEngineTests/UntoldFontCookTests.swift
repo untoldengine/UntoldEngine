@@ -90,8 +90,15 @@ final class UntoldFontCookTests: XCTestCase {
         let layout = try UntoldFontAtlasPacker.pack(bboxes: bboxes, spread: 8, cellSizeOverride: nil)
 
         XCTAssertGreaterThanOrEqual(layout.columns * layout.rows, bboxes.count)
-        XCTAssertEqual(layout.atlasWidthPx, layout.columns * layout.cellSize + (layout.columns * layout.cellSize).paddingToMultipleOf4)
-        XCTAssertEqual(layout.atlasHeightPx, layout.rows * layout.cellSize + (layout.rows * layout.cellSize).paddingToMultipleOf4)
+
+        // Cells are strided by cellSize + gutter (real empty space between them, so no texture
+        // filtering footprint can bleed into a neighboring glyph), not packed edge to edge.
+        let gutter = max(layout.padding, 2)
+        let stride = layout.cellSize + gutter
+        let neededWidth = layout.columns * stride - gutter
+        let neededHeight = layout.rows * stride - gutter
+        XCTAssertEqual(layout.atlasWidthPx, neededWidth + neededWidth.paddingToMultipleOf4)
+        XCTAssertEqual(layout.atlasHeightPx, neededHeight + neededHeight.paddingToMultipleOf4)
 
         var seenOrigins = Set<Int>()
         for glyph in layout.glyphs {
@@ -103,6 +110,16 @@ final class UntoldFontCookTests: XCTestCase {
             XCTAssertTrue(seenOrigins.insert(key).inserted, "every glyph must get its own cell origin")
         }
         XCTAssertEqual(seenOrigins.count, bboxes.count)
+
+        // Every cell must be separated from its horizontal/vertical neighbor by at least the
+        // gutter -- the actual property this milestone's fix depends on, not just non-overlap.
+        let originsByRow = Dictionary(grouping: layout.glyphs, by: { $0.originY })
+        for (_, rowGlyphs) in originsByRow {
+            let sortedX = rowGlyphs.map(\.originX).sorted()
+            for index in 1 ..< sortedX.count {
+                XCTAssertGreaterThanOrEqual(sortedX[index] - sortedX[index - 1], layout.cellSize + gutter)
+            }
+        }
     }
 
     func testPackerRejectsACellSizeOverrideTooSmallForTheLargestGlyph() {
@@ -132,7 +149,13 @@ final class UntoldFontCookTests: XCTestCase {
         XCTAssertEqual(header.pixelFormat, NativeTexFormat.r16UnormPixelFormat)
         XCTAssertEqual(header.blockWidth, 1)
         XCTAssertEqual(header.blockHeight, 1)
-        XCTAssertEqual(mips.count, 1)
+        // A full mip chain (down to 1x1), not just mip 0 -- required for correctly-filtered
+        // minification when a text label is viewed from a distance.
+        XCTAssertGreaterThan(mips.count, 1)
+        XCTAssertEqual(mips.first?.widthPx, UInt32(result.atlasWidthPx))
+        XCTAssertEqual(mips.first?.heightPx, UInt32(result.atlasHeightPx))
+        XCTAssertEqual(mips.last?.widthPx, 1)
+        XCTAssertEqual(mips.last?.heightPx, 1)
         XCTAssertEqual(Int(header.width), result.atlasWidthPx)
         XCTAssertEqual(Int(header.height), result.atlasHeightPx)
 
