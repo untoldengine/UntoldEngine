@@ -99,6 +99,9 @@ public enum ErrorHandlingSystem: Int, Error, CustomStringConvertible {
     case assetIsAnimationOnly = 1087
     case physicsPoseJointCountMismatch = 1088
     case animationClipNoMatchingJoints = 1089
+    case noTextComponent = 1090
+    case fontAssetNotFound = 1091
+    case fontMetricsDecodeFailed = 1092
 
     public var description: String {
         switch self {
@@ -278,6 +281,12 @@ public enum ErrorHandlingSystem: Int, Error, CustomStringConvertible {
             return "Physics pose joint count does not match the skeleton"
         case .animationClipNoMatchingJoints:
             return "animation clip matches zero joints on the bound skeleton (check for a namespace prefix or hierarchy mismatch between the exported clip and the skeleton)"
+        case .noTextComponent:
+            return "Does not have a Text component"
+        case .fontAssetNotFound:
+            return "Font asset not found"
+        case .fontMetricsDecodeFailed:
+            return "Could not decode the font's .fontmetrics.json sidecar"
         }
     }
 }

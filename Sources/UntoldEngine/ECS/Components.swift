@@ -791,6 +791,16 @@ public class AreaLightComponent: Component {
     public required init() {}
 }
 
+public class TextComponent: Component {
+    public var text: String = ""
+    public var fontAsset: String = ""
+    public var color: simd_float4 = .init(1, 1, 1, 1)
+    public var size: Float = 1.0
+    public var fontAtlas: FontAtlasAsset?
+
+    public required init() {}
+}
+
 public class ScenegraphComponent: Component {
     var parent: EntityID = .invalid
     var level: Int = 0 // level 0 means no parent
