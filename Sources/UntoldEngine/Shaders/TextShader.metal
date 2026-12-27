@@ -1,0 +1,75 @@
+//
+//  TextShader.metal
+//  UntoldEngine
+//
+// Copyright (C) Untold Engine Studios
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+#include <metal_stdlib>
+#include "../../CShaderTypes/ShaderTypes.h"
+using namespace metal;
+
+struct TextVertexOut {
+    float4 position [[position]];
+    float2 uv;
+    float4 color;
+};
+
+// Triangle-strip quad corners for vertex_id 0..3: (0,0), (1,0), (0,1), (1,1).
+inline float2 textQuadCorner(uint vertexId) {
+    return float2(vertexId & 1, (vertexId >> 1) & 1);
+}
+
+vertex TextVertexOut vertexTextShader(
+    uint vertexId [[vertex_id]],
+    uint instanceId [[instance_id]],
+    const device TextGlyphInstance *instances [[buffer(textPassGlyphInstanceIndex)]],
+    constant float3 &entityPosition [[buffer(textPassEntityPositionIndex)]],
+    constant float4x4 &viewMatrix [[buffer(textPassViewMatrixIndex)]],
+    constant float4x4 &projectionMatrix [[buffer(textPassProjMatrixIndex)]])
+{
+    TextGlyphInstance glyph = instances[instanceId];
+    float2 corner = textQuadCorner(vertexId);
+
+    // Local billboard space is y-up, baseline-relative, same convention as the baked glyph
+    // bounding box -- no flip needed here.
+    float2 localPos = glyph.localOffsetAndSize.xy + corner * glyph.localOffsetAndSize.zw;
+
+    // Camera right/up extracted from the view matrix (same trick as the old light-icon
+    // billboard shader) so the whole string faces the camera as one rigid block.
+    float3 right = float3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+    float3 up = float3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+    float3 worldPosition = entityPosition + right * localPos.x + up * localPos.y;
+
+    TextVertexOut out;
+    out.position = projectionMatrix * viewMatrix * float4(worldPosition, 1.0);
+    // The atlas has v=0 at its top row while local space has corner.y=1 at the glyph's top
+    // edge, so v (unlike u) is flipped relative to the local-space corner.
+    out.uv = glyph.uvRect.xy + float2(corner.x, 1.0 - corner.y) * glyph.uvRect.zw;
+    out.color = glyph.color;
+    return out;
+}
+
+fragment float4 fragmentTextShader(
+    TextVertexOut in [[stage_in]],
+    texture2d<float, access::sample> atlas [[texture(0)]])
+{
+    constexpr sampler atlasSampler(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
+    float distance = atlas.sample(atlasSampler, in.uv).r;
+
+    // The atlas encodes signed distance as 0.5 == the glyph edge, with values ABOVE 0.5
+    // outside the ink (positiveOutside convention) -- so alpha is highest BELOW 0.5. A
+    // one-texel-wide smoothstep around the edge, scaled by the sampled derivative, keeps
+    // it antialiased at any on-screen size without mipmaps.
+    float edgeWidth = max(fwidth(distance), 1e-5);
+    float alpha = smoothstep(0.5 + edgeWidth, 0.5 - edgeWidth, distance);
+
+    if (alpha <= 0.001) {
+        discard_fragment();
+    }
+
+    return float4(in.color.rgb, in.color.a * alpha);
+}

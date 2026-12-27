@@ -1254,6 +1254,20 @@ public func InitWireframePipeline() -> RenderPipeline? {
     )
 }
 
+public func InitTextPipeline() -> RenderPipeline? {
+    CreatePipeline(
+        vertexShader: "vertexTextShader",
+        fragmentShader: "fragmentTextShader",
+        vertexDescriptor: createTextVertexDescriptor(),
+        colorFormats: [wf.sceneColor],
+        depthFormat: renderInfo.depthPixelFormat,
+        depthCompareFunction: .lessEqual,
+        depthEnabled: false,
+        blendMode: .alphaStraight,
+        name: "Text Pipeline"
+    )
+}
+
 public func InitWireframeOcclusionDepthPipeline() -> RenderPipeline? {
     CreatePipeline(
         vertexShader: "vertexModelShader",
@@ -1351,6 +1365,7 @@ public func DefaultPipeLines() -> [(RenderPipelineType, RenderPipelineInitBlock)
         (.transparency, InitTransparencyPipeline),
         (.wireframe, InitWireframePipeline),
         (.meshOccluderShell, InitMeshOccluderShellPipeline),
+        (.text, InitTextPipeline),
     ]
 }
 

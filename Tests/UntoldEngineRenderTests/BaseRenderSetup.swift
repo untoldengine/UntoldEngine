@@ -148,6 +148,7 @@ class BaseRenderSetup: XCTestCase {
         "LightPassColor": "32.0",
         "MSAA": "29.5",
         "SMAA": "29.5",
+        "TextLabel": "30.0",
         "TransparencyTarget": "32.0",
         "Vignette": "32.5",
     ]
@@ -300,7 +301,8 @@ class BaseRenderSetup: XCTestCase {
             targetName == "Bloom" ||
             targetName == "Vignette" ||
             targetName == "ColorGrading" ||
-            targetName == "FXAA"
+            targetName == "FXAA" ||
+            targetName == "TextLabel"
         {
             mode = "rgb"
         } else {

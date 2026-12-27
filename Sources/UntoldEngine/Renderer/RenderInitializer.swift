@@ -1780,6 +1780,12 @@ func createGaussianVertexDescriptor() -> MTLVertexDescriptor {
     MTLVertexDescriptor()
 }
 
+/// vertexTextShader has no [[stage_in]]; every glyph quad is procedural (vertex_id/instance_id)
+/// with its data read from a `device TextGlyphInstance*` buffer, so this descriptor is empty.
+func createTextVertexDescriptor() -> MTLVertexDescriptor {
+    MTLVertexDescriptor()
+}
+
 func createEnvironmentVertexDescriptor() -> MTLVertexDescriptor {
     // tell the gpu how data is organized
     let vertexDescriptor = MTLVertexDescriptor()
