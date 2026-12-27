@@ -812,6 +812,12 @@ typedef enum{
 }TextPassBufferIndices;
 
 typedef enum{
+    textScreenPassGlyphInstanceIndex = 0, // TextGlyphInstance[] (same struct as world-space text)
+    textScreenPassAnchorIndex,            // float2, pixel coordinates, top-left origin
+    textScreenPassViewportIndex,          // float2, pixels (renderInfo.viewPort)
+}TextScreenPassBufferIndices;
+
+typedef enum{
     frustumCullingPassPlanesIndex,
     frustumCullingPassVisibilityIndex,
     frustumCullingPassVisibleCountIndex,

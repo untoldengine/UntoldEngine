@@ -82,6 +82,7 @@ public extension RenderPipelineType {
     static let wireframe: RenderPipelineType = "wireframe"
     static let wireframeOcclusionDepth: RenderPipelineType = "wireframeOcclusionDepth"
     static let text: RenderPipelineType = "text"
+    static let textScreen: RenderPipelineType = "textScreen"
     static let meshOccluderShell: RenderPipelineType = "meshOccluderShell"
     static let debug: RenderPipelineType = "debug"
 }

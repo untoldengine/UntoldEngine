@@ -76,3 +76,16 @@ public func updateTextSize(entityId: EntityID, size: Float) {
     }
     textComponent.size = size
 }
+
+/// Pins the entity's text at a fixed pixel position on screen (top-left origin, y-down) --
+/// a HUD/UI label, unaffected by camera movement -- switching its placementMode to
+/// .screenSpace. Not supported in XR stereo rendering (no single screen to pin to); the text
+/// render pass silently skips .screenSpace entities while renderInfo.isXRStereoMode is true.
+public func setEntityTextScreenPosition(entityId: EntityID, position: simd_float2) {
+    guard let textComponent = scene.get(component: TextComponent.self, for: entityId) else {
+        handleError(.noTextComponent, entityId)
+        return
+    }
+    textComponent.placementMode = .screenSpace
+    textComponent.screenPosition = position
+}

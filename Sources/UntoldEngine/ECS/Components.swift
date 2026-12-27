@@ -791,12 +791,24 @@ public class AreaLightComponent: Component {
     public required init() {}
 }
 
+/// Where a Text component's glyphs are anchored: a billboard in the 3D scene, or a fixed
+/// pixel position on screen (a HUD/UI label, unaffected by camera movement).
+public enum TextPlacementMode: CaseIterable, Sendable {
+    case worldSpace
+    case screenSpace
+}
+
 public class TextComponent: Component {
     public var text: String = ""
     public var fontAsset: String = ""
     public var color: simd_float4 = .init(1, 1, 1, 1)
     public var size: Float = 1.0
     public var fontAtlas: FontAtlasAsset?
+    public var placementMode: TextPlacementMode = .worldSpace
+    /// Pixel coordinates, top-left origin, y-down -- the baseline anchor when
+    /// placementMode is .screenSpace. Ignored in .worldSpace (the entity's own
+    /// world-space transform is used instead).
+    public var screenPosition: simd_float2 = .zero
 
     public required init() {}
 }

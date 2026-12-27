@@ -23,6 +23,12 @@ inline float2 textQuadCorner(uint vertexId) {
     return float2(vertexId & 1, (vertexId >> 1) & 1);
 }
 
+// The atlas has v=0 at its top row while local space has corner.y=1 at the glyph's top edge,
+// so v (unlike u) is flipped relative to the local-space corner.
+inline float2 textGlyphUV(TextGlyphInstance glyph, float2 corner) {
+    return glyph.uvRect.xy + float2(corner.x, 1.0 - corner.y) * glyph.uvRect.zw;
+}
+
 vertex TextVertexOut vertexTextShader(
     uint vertexId [[vertex_id]],
     uint instanceId [[instance_id]],
@@ -46,9 +52,33 @@ vertex TextVertexOut vertexTextShader(
 
     TextVertexOut out;
     out.position = projectionMatrix * viewMatrix * float4(worldPosition, 1.0);
-    // The atlas has v=0 at its top row while local space has corner.y=1 at the glyph's top
-    // edge, so v (unlike u) is flipped relative to the local-space corner.
-    out.uv = glyph.uvRect.xy + float2(corner.x, 1.0 - corner.y) * glyph.uvRect.zw;
+    out.uv = textGlyphUV(glyph, corner);
+    out.color = glyph.color;
+    return out;
+}
+
+// Pins glyphs at a fixed pixel position on screen (a HUD/UI label) instead of billboarding in
+// world space -- no view/projection matrix at all, straight pixel-to-NDC, mirroring how other
+// screen-space passes in this engine (e.g. the Gaussian TBDR postprocess pass) skip any matrix
+// multiply entirely for 2D overlay content.
+vertex TextVertexOut vertexTextScreenShader(
+    uint vertexId [[vertex_id]],
+    uint instanceId [[instance_id]],
+    const device TextGlyphInstance *instances [[buffer(textScreenPassGlyphInstanceIndex)]],
+    constant float2 &screenAnchor [[buffer(textScreenPassAnchorIndex)]],
+    constant float2 &viewportSize [[buffer(textScreenPassViewportIndex)]])
+{
+    TextGlyphInstance glyph = instances[instanceId];
+    float2 corner = textQuadCorner(vertexId);
+
+    float2 localPos = glyph.localOffsetAndSize.xy + corner * glyph.localOffsetAndSize.zw;
+    // Local +y is up (ascender direction); screen pixels are y-down, so it subtracts.
+    float2 pixelPos = screenAnchor + float2(localPos.x, -localPos.y);
+    float2 ndc = float2((pixelPos.x / viewportSize.x) * 2.0 - 1.0, 1.0 - (pixelPos.y / viewportSize.y) * 2.0);
+
+    TextVertexOut out;
+    out.position = float4(ndc, 0.0, 1.0);
+    out.uv = textGlyphUV(glyph, corner);
     out.color = glyph.color;
     return out;
 }
