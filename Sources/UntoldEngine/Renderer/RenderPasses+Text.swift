@@ -26,12 +26,14 @@ public extension RenderPasses {
         struct WorldDraw {
             let entityPosition: simd_float3
             let texture: MTLTexture
-            let instances: [TextGlyphInstance]
+            let instanceBuffer: MTLBuffer
+            let instanceCount: Int
         }
         struct ScreenDraw {
             let screenPosition: simd_float2
             let texture: MTLTexture
-            let instances: [TextGlyphInstance]
+            let instanceBuffer: MTLBuffer
+            let instanceCount: Int
         }
         var worldDraws: [WorldDraw] = []
         var screenDraws: [ScreenDraw] = []
@@ -39,18 +41,22 @@ public extension RenderPasses {
         for entityId in entities {
             guard let textComponent = scene.get(component: TextComponent.self, for: entityId),
                   let fontAtlas = textComponent.fontAtlas,
-                  !textComponent.text.isEmpty
+                  !textComponent.text.isEmpty,
+                  let (instanceBuffer, instanceCount) = instanceBuffer(for: textComponent, fontAtlas: fontAtlas)
             else { continue }
-
-            let instances = glyphInstances(for: textComponent, fontAtlas: fontAtlas)
-            guard !instances.isEmpty else { continue }
 
             switch textComponent.placementMode {
             case .worldSpace:
-                worldDraws.append(WorldDraw(entityPosition: getPosition(entityId: entityId), texture: fontAtlas.texture, instances: instances))
+                worldDraws.append(WorldDraw(
+                    entityPosition: getPosition(entityId: entityId), texture: fontAtlas.texture,
+                    instanceBuffer: instanceBuffer, instanceCount: instanceCount
+                ))
             case .screenSpace:
                 guard !renderInfo.isXRStereoMode else { continue }
-                screenDraws.append(ScreenDraw(screenPosition: textComponent.screenPosition, texture: fontAtlas.texture, instances: instances))
+                screenDraws.append(ScreenDraw(
+                    screenPosition: textComponent.screenPosition, texture: fontAtlas.texture,
+                    instanceBuffer: instanceBuffer, instanceCount: instanceCount
+                ))
             }
         }
         guard !worldDraws.isEmpty || !screenDraws.isEmpty else { return }
@@ -95,18 +101,12 @@ public extension RenderPasses {
             renderEncoder.setVertexBytes(&projectionMatrix, length: MemoryLayout<simd_float4x4>.stride, index: Int(textPassProjMatrixIndex.rawValue))
 
             for draw in worldDraws {
-                guard let instanceBuffer = renderInfo.device.makeBuffer(
-                    bytes: draw.instances,
-                    length: draw.instances.count * MemoryLayout<TextGlyphInstance>.stride,
-                    options: .storageModeShared
-                ) else { continue }
-
                 var entityPosition = draw.entityPosition
-                renderEncoder.setVertexBuffer(instanceBuffer, offset: 0, index: Int(textPassGlyphInstanceIndex.rawValue))
+                renderEncoder.setVertexBuffer(draw.instanceBuffer, offset: 0, index: Int(textPassGlyphInstanceIndex.rawValue))
                 renderEncoder.setVertexBytes(&entityPosition, length: MemoryLayout<simd_float3>.stride, index: Int(textPassEntityPositionIndex.rawValue))
                 renderEncoder.setFragmentTexture(draw.texture, index: 0)
                 renderEncoder.drawPrimitivesTracked(
-                    type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: draw.instances.count, category: .other
+                    type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: draw.instanceCount, category: .other
                 )
             }
         }
@@ -121,23 +121,43 @@ public extension RenderPasses {
             renderEncoder.setVertexBytes(&viewportSize, length: MemoryLayout<simd_float2>.stride, index: Int(textScreenPassViewportIndex.rawValue))
 
             for draw in screenDraws {
-                guard let instanceBuffer = renderInfo.device.makeBuffer(
-                    bytes: draw.instances,
-                    length: draw.instances.count * MemoryLayout<TextGlyphInstance>.stride,
-                    options: .storageModeShared
-                ) else { continue }
-
                 var screenPosition = draw.screenPosition
-                renderEncoder.setVertexBuffer(instanceBuffer, offset: 0, index: Int(textScreenPassGlyphInstanceIndex.rawValue))
+                renderEncoder.setVertexBuffer(draw.instanceBuffer, offset: 0, index: Int(textScreenPassGlyphInstanceIndex.rawValue))
                 renderEncoder.setVertexBytes(&screenPosition, length: MemoryLayout<simd_float2>.stride, index: Int(textScreenPassAnchorIndex.rawValue))
                 renderEncoder.setFragmentTexture(draw.texture, index: 0)
                 renderEncoder.drawPrimitivesTracked(
-                    type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: draw.instances.count, category: .other
+                    type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: draw.instanceCount, category: .other
                 )
             }
         }
 
         renderEncoder.updateFence(renderInfo.fence, after: .fragment)
+    }
+
+    /// The per-entity instance buffer, rebuilt only when `textComponent.isDirty` (text, color,
+    /// size, or the font atlas changed since the last frame it was drawn) -- a static label
+    /// costs one glyph-layout pass and one GPU upload total, not one per frame.
+    private static func instanceBuffer(for textComponent: TextComponent, fontAtlas: FontAtlasAsset) -> (buffer: MTLBuffer, count: Int)? {
+        if !textComponent.isDirty,
+           let cachedBuffer = textComponent.cachedInstanceBuffer,
+           textComponent.cachedInstanceCount > 0
+        {
+            return (cachedBuffer, textComponent.cachedInstanceCount)
+        }
+
+        let instances = glyphInstances(for: textComponent, fontAtlas: fontAtlas)
+        guard !instances.isEmpty,
+              let buffer = renderInfo.device.makeBuffer(
+                  bytes: instances,
+                  length: instances.count * MemoryLayout<TextGlyphInstance>.stride,
+                  options: .storageModeShared
+              )
+        else { return nil }
+
+        textComponent.cachedInstanceBuffer = buffer
+        textComponent.cachedInstanceCount = instances.count
+        textComponent.isDirty = false
+        return (buffer, instances.count)
     }
 
     /// Lays glyphs out left to right by cursor-advance, in local billboard-space units

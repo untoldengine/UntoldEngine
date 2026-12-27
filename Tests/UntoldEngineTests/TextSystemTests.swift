@@ -94,6 +94,30 @@ final class TextSystemTests: XCTestCase {
         XCTAssertEqual(component.size, 2.5)
     }
 
+    func testUpdatingTextColorOrSizeMarksTheInstanceCacheDirtyButPlacementDoesNot() throws {
+        try XCTSkipUnless(hasRenderDevice, "no Metal device on this machine")
+
+        let entityId = createEntity()
+        setEntityText(entityId: entityId, text: "A", fontAsset: "TestFont")
+        let component = try XCTUnwrap(scene.get(component: TextComponent.self, for: entityId))
+
+        component.isDirty = false // simulate the render pass having already cached the buffer
+        updateEntityText(entityId: entityId, text: "B")
+        XCTAssertTrue(component.isDirty, "changing text should invalidate the cached instance buffer")
+
+        component.isDirty = false
+        updateTextColor(entityId: entityId, color: .init(1, 0, 0, 1))
+        XCTAssertTrue(component.isDirty, "changing color should invalidate the cached instance buffer")
+
+        component.isDirty = false
+        updateTextSize(entityId: entityId, size: 2)
+        XCTAssertTrue(component.isDirty, "changing size should invalidate the cached instance buffer")
+
+        component.isDirty = false
+        setEntityTextScreenPosition(entityId: entityId, position: .init(10, 10))
+        XCTAssertFalse(component.isDirty, "placement alone doesn't change glyph layout, so it shouldn't invalidate the cache")
+    }
+
     func testUpdateFunctionsLogAndNoOpWithoutAComponent() {
         let entityId = createEntity()
 

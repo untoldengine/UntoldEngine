@@ -799,16 +799,35 @@ public enum TextPlacementMode: CaseIterable, Sendable {
 }
 
 public class TextComponent: Component {
-    public var text: String = ""
+    public var text: String = "" {
+        didSet { isDirty = true }
+    }
+
     public var fontAsset: String = ""
-    public var color: simd_float4 = .init(1, 1, 1, 1)
-    public var size: Float = 1.0
-    public var fontAtlas: FontAtlasAsset?
+    public var color: simd_float4 = .init(1, 1, 1, 1) {
+        didSet { isDirty = true }
+    }
+
+    public var size: Float = 1.0 {
+        didSet { isDirty = true }
+    }
+
+    public var fontAtlas: FontAtlasAsset? {
+        didSet { isDirty = true }
+    }
+
     public var placementMode: TextPlacementMode = .worldSpace
     /// Pixel coordinates, top-left origin, y-down -- the baseline anchor when
     /// placementMode is .screenSpace. Ignored in .worldSpace (the entity's own
     /// world-space transform is used instead).
     public var screenPosition: simd_float2 = .zero
+
+    /// True when `cachedInstanceBuffer` no longer reflects text/color/size/fontAtlas and the
+    /// text render pass needs to rebuild it. Placement (placementMode/screenPosition) doesn't
+    /// affect glyph layout, so changing those alone doesn't dirty the cache.
+    var isDirty: Bool = true
+    var cachedInstanceBuffer: MTLBuffer?
+    var cachedInstanceCount: Int = 0
 
     public required init() {}
 }

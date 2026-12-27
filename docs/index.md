@@ -143,6 +143,7 @@ Read our [Engineering Principles](Contributor/EngineeringPrinciples.md) for the 
 - **Scripting System (USC)** — Untold Script Core with multi-script support plus camera, math, and physics APIs (Experimental)
 - **Gameplay Systems** — Physics, animation, camera waypoint, and input systems (keyboard, mouse, touch, and gamepad)
 - **Gaussian Splat Rendering** — Native Metal support for rendering and compositing 3D Gaussian content
+- **SDF Text Rendering** — Cook-time font baking to signed-distance-field glyph atlases, with world-space billboard and screen-space HUD label rendering
 - **Tooling Integration** — Optional Untold Editor workflow and Swift Package Manager integration
 
 ---
@@ -180,6 +181,7 @@ Full source for every demo above lives in the [UntoldArcade](https://github.com/
 - [Rendering System](API/UsingRenderingSystem.md)
 - [Materials](API/UsingMaterials.md)
 - [Lighting System](API/UsingLightingSystem.md)
+- [Text Rendering](API/UsingTextRendering.md)
 - [Animation System](API/UsingAnimationSystem.md)
 - [Physics System](API/UsingPhysicsSystem.md)
 - [Jolt Physics in XR](API/UsingJoltPhysicsXR.md)

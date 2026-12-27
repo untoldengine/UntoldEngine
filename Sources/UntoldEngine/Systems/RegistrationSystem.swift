@@ -4123,6 +4123,7 @@ func removeEntityLight(entityId: EntityID) {
 func removeEntityText(entityId: EntityID) {
     if let textComponent = scene.get(component: TextComponent.self, for: entityId) {
         textComponent.fontAtlas = nil
+        textComponent.cachedInstanceBuffer = nil
         scene.remove(component: TextComponent.self, from: entityId)
     }
 }
