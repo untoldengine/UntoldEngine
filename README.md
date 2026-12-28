@@ -32,11 +32,11 @@
 
 # Untold Engine
 
-**Full control over rendering. Built for Apple platforms.**
+**The open-source Swift & Metal 3D engine for Apple platforms. Full rendering control, zero black boxes.**
 
-Untold Engine is an **open-source Swift and Metal engine for macOS, iOS, and
-Apple Vision Pro**. Build exactly the visuals and performance your app needs —
-with direct access to shaders, the rendering pipeline, physics, and input.
+Build exactly the visuals and performance your app needs on **macOS, iOS, and
+Apple Vision Pro** — with direct access to shaders, the rendering pipeline,
+physics, and input.
 
 Creator & Lead Developer:  
 https://www.haroldserrano.com
