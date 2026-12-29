@@ -1112,6 +1112,13 @@ public func getAnimationPlaybackTime(entityId: EntityID) -> Float? {
         .first(where: { $0.1.currentAnimation != nil })?.1.currentTime
 }
 
+/// Name of the clip currently selected on the first animated part of a root or split character.
+/// Returns nil if no part has a selected clip. Read on the engine update thread.
+public func getCurrentAnimationName(entityId: EntityID) -> String? {
+    animationComponentsForEntityOrDescendants(entityId: entityId)
+        .first(where: { $0.1.currentAnimation != nil })?.1.currentAnimation?.name
+}
+
 /// Samples a named joint at a clip time without changing the displayed pose.
 /// Returns world space. Call on the engine update thread after mesh loading.
 /// Returns nil if `name` has no registered clip, `jointName` is not found in the skeleton, or the

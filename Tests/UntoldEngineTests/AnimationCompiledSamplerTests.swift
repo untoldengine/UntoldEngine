@@ -493,6 +493,26 @@ extension AnimationCompiledSamplerTests {
         XCTAssertTrue(isAnimationComponentPaused(entityId: entity))
     }
 
+    func testGetCurrentAnimationNameReflectsSelectedClip() {
+        let entity = createEntity()
+        defer { destroyEntity(entityId: entity) }
+        registerComponent(entityId: entity, componentType: AnimationComponent.self)
+        guard let component = scene.get(component: AnimationComponent.self, for: entity) else {
+            XCTFail("Missing animation component"); return
+        }
+        XCTAssertNil(getCurrentAnimationName(entityId: entity))
+
+        let walk = makeWalkClip()
+        component.animationClips["walk"] = walk
+        component.currentAnimation = walk
+        XCTAssertEqual(getCurrentAnimationName(entityId: entity), "walk")
+
+        let strike = AnimationClip(runtimeClip: RuntimeAnimationClip(name: "strike", duration: 1.0, channels: []))
+        component.animationClips["strike"] = strike
+        component.currentAnimation = strike
+        XCTAssertEqual(getCurrentAnimationName(entityId: entity), "strike")
+    }
+
     /// `AnimationClip` instances are shared by reference from
     /// `animationComponent.animationClips`, so a restart that defaulted to
     /// overwriting the loop flag would permanently convert a looping clip to
