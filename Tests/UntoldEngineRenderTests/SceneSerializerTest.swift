@@ -454,6 +454,63 @@ final class SceneSerializerTests: BaseRenderSetup {
         try? FileManager.default.removeItem(at: sceneURL)
     }
 
+    func testRoundTripAnimationComponentWithNoActiveClipViaJSON() {
+        let entityId = createEntity()
+        setEntityName(entityId: entityId, name: "AnimatedEntityNoActiveClip")
+        setEntityMeshDirect(entityId: entityId, meshes: BasicPrimitives.createSphere(), assetName: "redplayer")
+
+        guard let runningURL = LoadingSystem.shared.resourceURL(forResource: "running", withExtension: "usdz"),
+              let idleURL = LoadingSystem.shared.resourceURL(forResource: "idle", withExtension: "usdz")
+        else {
+            XCTFail("Missing animation resources")
+            return
+        }
+
+        // Register two clips without activating either, mirroring #1471's opt-out.
+        setEntityAnimations(entityId: entityId, filename: "running", withExtension: "usdz", name: "running", activate: false)
+        setEntityAnimations(entityId: entityId, filename: "idle", withExtension: "usdz", name: "idle", activate: false)
+
+        guard let animationComponent = scene.get(component: AnimationComponent.self, for: entityId) else {
+            XCTFail("AnimationComponent should exist")
+            return
+        }
+        animationComponent.animationsFilenames = [runningURL, idleURL]
+
+        XCTAssertNil(getCurrentAnimationName(entityId: entityId), "No clip should be active before serialization")
+
+        let sceneData = serializeScene()
+
+        let tempDir = FileManager.default.temporaryDirectory
+        let sceneURL = tempDir.appendingPathComponent("animation_no_active_clip_roundtrip.json")
+
+        do {
+            let jsonData = try JSONEncoder().encode(sceneData)
+            try jsonData.write(to: sceneURL)
+        } catch {
+            XCTFail("Failed to write animation JSON: \(error)")
+            return
+        }
+
+        destroyAllEntities()
+
+        guard let loadedSceneData = loadGameScene(from: sceneURL) else {
+            XCTFail("Failed to load animation JSON")
+            return
+        }
+
+        deserializeScene(sceneData: loadedSceneData, meshLoadingMode: .sync)
+
+        guard let recreated = findEntity(name: "AnimatedEntityNoActiveClip") else {
+            XCTFail("Entity should be restored after deserialization")
+            return
+        }
+
+        XCTAssertNil(getCurrentAnimationName(entityId: recreated),
+                     "No clip should be active after deserialization, since none was active before serialization")
+
+        try? FileManager.default.removeItem(at: sceneURL)
+    }
+
     func testMaterialTextureURLsRoundTripViaJSON() {
         guard let ball = findEntity(name: "ball") else {
             return
