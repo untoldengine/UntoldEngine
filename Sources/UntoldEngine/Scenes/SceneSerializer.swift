@@ -172,6 +172,23 @@ struct CameraData: Codable {
     var up: simd_float3 = .init(0.0, 1.0, 0.0)
 }
 
+enum TextPlacementModeData: String, Codable {
+    case worldSpace
+    case screenSpace
+}
+
+struct TextData: Codable {
+    var text: String = ""
+    /// Same bare filename `TextComponent.fontAsset` already holds -- resolved back through
+    /// `setEntityText`'s own probing (same mechanism as `GaussianSceneData.sourcePath` for a
+    /// non-progressive source), not a project-relative `SceneAssetReference` path.
+    var fontAsset: String = ""
+    var color: simd_float4 = .init(1, 1, 1, 1)
+    var size: Float = 1.0
+    var placementMode: TextPlacementModeData = .worldSpace
+    var screenPosition: simd_float2 = .zero
+}
+
 struct EnvironmentData: Codable {
     var applyIBL: Bool? = nil
     var renderEnvironment: Bool? = nil
@@ -339,6 +356,8 @@ struct EntityData: Codable {
     var hasLODComponent: Bool?
     var hasStaticBatchComponent: Bool?
     var hasStreamingComponent: Bool?
+    var hasTextComponent: Bool? = nil
+    var textData: TextData? = nil
     var pickParticipation: Bool? = nil
     var pickHitRepresentationMode: Int? = nil
 
@@ -651,6 +670,22 @@ private func applyDeserializedAnimations(entityId: EntityID, entityData: EntityD
 
     if let animationComponent = scene.get(component: AnimationComponent.self, for: entityId) {
         animationComponent.animationsFilenames = urls
+    }
+}
+
+private func applyDeserializedText(entityId: EntityID, entityData: EntityData) {
+    guard entityData.hasTextComponent == true, let textData = entityData.textData else { return }
+
+    setEntityText(
+        entityId: entityId,
+        text: textData.text,
+        fontAsset: textData.fontAsset,
+        color: textData.color,
+        size: textData.size
+    )
+
+    if textData.placementMode == .screenSpace {
+        setEntityTextScreenPosition(entityId: entityId, position: textData.screenPosition)
     }
 }
 
@@ -1040,6 +1075,19 @@ public func serializeScene() -> SceneData {
         }
 
         entityData.hasAnimationComponent = animationSourceURLs.isEmpty == false || hasComponent(entityId: entityId, componentType: AnimationComponent.self)
+
+        // Text properties
+        if let textComponent = scene.get(component: TextComponent.self, for: entityId) {
+            entityData.hasTextComponent = true
+            entityData.textData = TextData(
+                text: textComponent.text,
+                fontAsset: textComponent.fontAsset,
+                color: textComponent.color,
+                size: textComponent.size,
+                placementMode: textComponent.placementMode == .screenSpace ? .screenSpace : .worldSpace,
+                screenPosition: textComponent.screenPosition
+            )
+        }
 
         if let tiledSceneComponent = scene.get(component: TiledSceneComponent.self, for: entityId),
            let manifestURL = tiledSceneComponent.manifestURL
@@ -2215,6 +2263,8 @@ public func deserializeScene(
                 applyDeserializedLocalTransform(entityId: entityId, entityData: sceneDataEntity)
                 applyDeserializedRenderProperties(entityId: entityId, entityData: sceneDataEntity)
             }
+
+            applyDeserializedText(entityId: entityId, entityData: sceneDataEntity)
 
             if let gaussianData = sceneDataEntity.gaussianData {
                 // Progressive/streaming sources register synchronously inline here, same as
