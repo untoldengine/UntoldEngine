@@ -319,6 +319,9 @@ struct EntityData: Codable {
     var scale: simd_float3 = .one
     var animations: [URL] = []
     var animationAssets: [SceneAssetReference]? = nil
+    // Name of the clip active at serialization time, or nil if none was active.
+    // Missing on scene files saved before this field existed; those restore with no active clip.
+    var activeAnimationName: String? = nil
     var mass: Float = .init(1.0)
     var lightData: LightData? = nil
     var cameraData: CameraData? = nil
@@ -637,8 +640,13 @@ private func applyDeserializedAnimations(entityId: EntityID, entityData: EntityD
         let animationFilename = resourceNameForLoading(from: animationURL)
         let animationFilenameExt = animationURL.pathExtension
         let animationName = animationURL.deletingPathExtension().lastPathComponent
-        setEntityAnimations(entityId: entityId, filename: animationFilename, withExtension: animationFilenameExt, name: animationName)
-        changeAnimation(entityId: entityId, name: animationName)
+        setEntityAnimations(entityId: entityId, filename: animationFilename, withExtension: animationFilenameExt, name: animationName, activate: false)
+    }
+
+    // Restore exactly the clip that was active at serialization time (or none), instead of
+    // letting the loop above always leave the last-registered clip active.
+    if let activeAnimationName = entityData.activeAnimationName {
+        changeAnimation(entityId: entityId, name: activeAnimationName)
     }
 
     if let animationComponent = scene.get(component: AnimationComponent.self, for: entityId) {
@@ -1028,6 +1036,7 @@ public func serializeScene() -> SceneData {
             entityData.animations = zip(animationSourceURLs, animationReferences).map(legacyAssetURL(for:reference:))
             let validReferences = animationReferences.compactMap { $0 }
             entityData.animationAssets = validReferences.isEmpty ? nil : validReferences
+            entityData.activeAnimationName = getCurrentAnimationName(entityId: entityId)
         }
 
         entityData.hasAnimationComponent = animationSourceURLs.isEmpty == false || hasComponent(entityId: entityId, componentType: AnimationComponent.self)
