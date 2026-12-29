@@ -74,19 +74,21 @@ Each update function is a no-op (with a logged error) if the entity has no `Text
 
 By default a text entity billboards in **world space**: it faces the camera every frame, anchored at the entity's own world-space position (`translateTo`/`setParent` etc. all apply normally), with characters laid out left to right in that billboard plane.
 
-Pin a label to a fixed pixel position instead — a HUD/UI element unaffected by camera movement — with:
+Pin a label to a fixed anchor point on screen instead — a HUD/UI element unaffected by camera movement — with:
 
 ```swift
-setEntityTextScreenPosition(entityId: label, position: simd_float2(40, 60))
+setEntityTextScreenPosition(entityId: label, anchor: .topLeft, offset: simd_float2(40, 60))
 ```
 
-This switches the entity's placement to **screen space** and anchors the text's baseline at that pixel position (top-left origin, y-down — the same convention as the engine's `viewPort`). Screen-space text ignores the entity's world transform and needs no active camera at all.
+This switches the entity's placement to **screen space** and anchors the text's baseline at a pixel offset (top-left origin, y-down — the same convention as the engine's `viewPort`) from one of nine standard viewport anchor points (`.topLeft`, `.topCenter`, `.topRight`, `.centerLeft`, `.center`, `.centerRight`, `.bottomLeft`, `.bottomCenter`, `.bottomRight`). Anchoring keeps placement resolution/aspect-independent: a label anchored `.bottomRight` with offset `(-20, -20)` stays 20px from that corner on any screen size, where a raw absolute pixel position would land in a very different relative spot on a phone vs. a Mac window. Screen-space text ignores the entity's world transform and needs no active camera at all.
 
 ```swift
-public func setEntityTextScreenPosition(entityId: EntityID, position: simd_float2)
+public func setEntityTextScreenPosition(
+    entityId: EntityID, anchor: TextScreenAnchor = .topLeft, offset: simd_float2 = .zero
+)
 ```
 
-There's no alignment/centering helper in v1 — `position` is always the left edge of the first glyph's baseline.
+There's no alignment/centering helper in v1 — `offset` is always applied to the left edge of the first glyph's baseline.
 
 ### XR Note
 

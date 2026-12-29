@@ -16,9 +16,9 @@ import simd
 public extension RenderPasses {
     /// Draws every entity's Text component as SDF glyph quads, composited on top of the
     /// already-lit scene. World-space entities billboard to face the camera; screen-space
-    /// entities are pinned at a fixed pixel position (a HUD/UI label) with no camera
-    /// dependency at all -- skipped under XR stereo rendering, where no single screen exists
-    /// for a pixel position to mean anything.
+    /// entities are pinned at a fixed pixel offset from one of the nine anchor points on the
+    /// current viewport (a HUD/UI label) with no camera dependency at all -- skipped under XR
+    /// stereo rendering, where no single screen exists for a pixel position to mean anything.
     static let textExecution: RenderPassExecution = { commandBuffer in
         let entities = queryEntities(with: [TextComponent.self])
         guard !entities.isEmpty else { return }
@@ -53,8 +53,9 @@ public extension RenderPasses {
                 ))
             case .screenSpace:
                 guard !renderInfo.isXRStereoMode else { continue }
+                let anchorPixelPosition = textComponent.screenAnchor.normalizedPoint * renderInfo.viewPort
                 screenDraws.append(ScreenDraw(
-                    screenPosition: textComponent.screenPosition, texture: fontAtlas.texture,
+                    screenPosition: anchorPixelPosition + textComponent.screenOffset, texture: fontAtlas.texture,
                     instanceBuffer: instanceBuffer, instanceCount: instanceCount
                 ))
             }

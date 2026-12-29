@@ -46,7 +46,7 @@ final class TextRenderTests: BaseRenderSetup {
     private func addScreenSpaceLabel() {
         let entityId = createEntity()
         setEntityText(entityId: entityId, text: "FPS", fontAsset: fontAssetPath, withExtension: "utex", size: 32)
-        setEntityTextScreenPosition(entityId: entityId, position: simd_float2(40, 60))
+        setEntityTextScreenPosition(entityId: entityId, offset: simd_float2(40, 60))
     }
 
     override func tearDown() async throws {

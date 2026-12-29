@@ -14,6 +14,7 @@
 
 import Foundation
 import Metal
+import simd
 @testable import UntoldEngine
 @testable import UntoldEngineFontCook
 import XCTest
@@ -94,6 +95,48 @@ final class TextSystemTests: XCTestCase {
         XCTAssertEqual(component.size, 2.5)
     }
 
+    func testSetEntityTextScreenPositionDefaultsToTopLeftAnchorWithZeroOffset() throws {
+        try XCTSkipUnless(hasRenderDevice, "no Metal device on this machine")
+
+        let entityId = createEntity()
+        setEntityText(entityId: entityId, text: "A", fontAsset: "TestFont")
+        setEntityTextScreenPosition(entityId: entityId)
+
+        let component = try XCTUnwrap(scene.get(component: TextComponent.self, for: entityId))
+        XCTAssertEqual(component.placementMode, .screenSpace)
+        XCTAssertEqual(component.screenAnchor, .topLeft)
+        XCTAssertEqual(component.screenOffset, .zero)
+    }
+
+    func testSetEntityTextScreenPositionStoresAnchorAndOffsetIndependently() throws {
+        try XCTSkipUnless(hasRenderDevice, "no Metal device on this machine")
+
+        let entityId = createEntity()
+        setEntityText(entityId: entityId, text: "A", fontAsset: "TestFont")
+        setEntityTextScreenPosition(entityId: entityId, anchor: .bottomRight, offset: .init(-20, -20))
+
+        let component = try XCTUnwrap(scene.get(component: TextComponent.self, for: entityId))
+        XCTAssertEqual(component.placementMode, .screenSpace)
+        XCTAssertEqual(component.screenAnchor, .bottomRight)
+        XCTAssertEqual(component.screenOffset, .init(-20, -20))
+    }
+
+    /// A given anchor + offset must resolve to the *same relative position* on any viewport
+    /// size -- the whole point of anchoring instead of a raw absolute pixel position (#1476).
+    func testAnchorNormalizedPointResolvesProportionallyAcrossViewportSizes() {
+        let offset = simd_float2(-20, -20)
+        let smallViewport = simd_float2(390, 844)
+        let largeViewport = simd_float2(1920, 1080)
+
+        let smallPosition = TextScreenAnchor.bottomRight.normalizedPoint * smallViewport + offset
+        let largePosition = TextScreenAnchor.bottomRight.normalizedPoint * largeViewport + offset
+
+        // Same fixed inset from the corner on both screens, not a fraction that balloons with
+        // viewport size, and not pinned to one absolute coordinate regardless of viewport size.
+        XCTAssertEqual(smallPosition, smallViewport + offset)
+        XCTAssertEqual(largePosition, largeViewport + offset)
+    }
+
     func testUpdatingTextColorOrSizeMarksTheInstanceCacheDirtyButPlacementDoesNot() throws {
         try XCTSkipUnless(hasRenderDevice, "no Metal device on this machine")
 
@@ -114,7 +157,7 @@ final class TextSystemTests: XCTestCase {
         XCTAssertTrue(component.isDirty, "changing size should invalidate the cached instance buffer")
 
         component.isDirty = false
-        setEntityTextScreenPosition(entityId: entityId, position: .init(10, 10))
+        setEntityTextScreenPosition(entityId: entityId, offset: .init(10, 10))
         XCTAssertFalse(component.isDirty, "placement alone doesn't change glyph layout, so it shouldn't invalidate the cache")
     }
 

@@ -798,6 +798,32 @@ public enum TextPlacementMode: CaseIterable, Sendable {
     case screenSpace
 }
 
+/// One of the nine standard anchor points on the viewport, expressed as a normalized
+/// (0...1, 0...1) point with a top-left origin -- the base a screen-space text's pixel
+/// offset is measured from, so the same offset lands in the same relative spot on any
+/// resolution/aspect ratio instead of being a raw, resolution-dependent pixel coordinate.
+public enum TextScreenAnchor: CaseIterable, Equatable, Sendable {
+    case topLeft, topCenter, topRight
+    case centerLeft, center, centerRight
+    case bottomLeft, bottomCenter, bottomRight
+
+    /// The anchor's position in normalized viewport space: (0,0) is the top-left corner,
+    /// (1,1) is the bottom-right corner.
+    public var normalizedPoint: simd_float2 {
+        switch self {
+        case .topLeft: simd_float2(0, 0)
+        case .topCenter: simd_float2(0.5, 0)
+        case .topRight: simd_float2(1, 0)
+        case .centerLeft: simd_float2(0, 0.5)
+        case .center: simd_float2(0.5, 0.5)
+        case .centerRight: simd_float2(1, 0.5)
+        case .bottomLeft: simd_float2(0, 1)
+        case .bottomCenter: simd_float2(0.5, 1)
+        case .bottomRight: simd_float2(1, 1)
+        }
+    }
+}
+
 public class TextComponent: Component {
     public var text: String = "" {
         didSet { isDirty = true }
@@ -817,14 +843,18 @@ public class TextComponent: Component {
     }
 
     public var placementMode: TextPlacementMode = .worldSpace
-    /// Pixel coordinates, top-left origin, y-down -- the baseline anchor when
-    /// placementMode is .screenSpace. Ignored in .worldSpace (the entity's own
-    /// world-space transform is used instead).
-    public var screenPosition: simd_float2 = .zero
+    /// Which of the nine standard viewport points `screenOffset` is measured from. Ignored in
+    /// .worldSpace (the entity's own world-space transform is used instead).
+    public var screenAnchor: TextScreenAnchor = .topLeft
+    /// Pixel offset, y-down, from `screenAnchor`'s resolved position -- the baseline position
+    /// when placementMode is .screenSpace. Resolution/aspect independent: a label anchored
+    /// .bottomRight with offset (-20, -20) stays 20px from that corner on any screen size.
+    /// Ignored in .worldSpace (the entity's own world-space transform is used instead).
+    public var screenOffset: simd_float2 = .zero
 
     /// True when `cachedInstanceBuffer` no longer reflects text/color/size/fontAtlas and the
-    /// text render pass needs to rebuild it. Placement (placementMode/screenPosition) doesn't
-    /// affect glyph layout, so changing those alone doesn't dirty the cache.
+    /// text render pass needs to rebuild it. Placement (placementMode/screenAnchor/screenOffset)
+    /// doesn't affect glyph layout, so changing those alone doesn't dirty the cache.
     var isDirty: Bool = true
     var cachedInstanceBuffer: MTLBuffer?
     var cachedInstanceCount: Int = 0
