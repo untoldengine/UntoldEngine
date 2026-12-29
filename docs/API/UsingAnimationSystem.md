@@ -44,7 +44,7 @@ Trigger the animation by referencing its name. This will set the animation to pl
 changeAnimation(entityId: redPlayer, name: "running")
 ```
 
-`changeAnimation(entityId:name:withPause:)`, `pauseAnimationComponent(entityId:isPaused:)`, `setAnimationPlaybackSpeed(entityId:speed:)`, and `removeAnimationClip(entityId:animationClip:)` all operate on the entity and any descendant animation components. `getAllAnimationClips(entityId:)` returns the union of clip names found under the entity. `getAnimationPlaybackSpeed(entityId:)` returns the speed from the first resolved animation component.
+`changeAnimation(entityId:name:withPause:)`, `pauseAnimationComponent(entityId:isPaused:)`, `setAnimationPlaybackSpeed(entityId:speed:)`, and `removeAnimationClip(entityId:animationClip:)` all operate on the entity and any descendant animation components. `getAllAnimationClips(entityId:)` returns the union of clip names found under the entity. `getAnimationPlaybackSpeed(entityId:)` returns the speed from the first resolved animation component. `getCurrentAnimationName(entityId:)` returns the name of the clip currently selected on the first resolved animation component, or `nil` if none is selected.
 
 ---
 
