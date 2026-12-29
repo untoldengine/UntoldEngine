@@ -34,6 +34,14 @@ setEntityAnimations(entityId: redPlayer, filename: "running", withExtension: "un
 
 For hierarchical or multi-mesh `.untold` assets, call animation APIs on the asset root. The engine resolves the root to every skinned render descendant and installs the clip on each target that has both a `SkeletonComponent` and a `RenderComponent`. This keeps split characters or multi-part rigged models animated as one actor.
 
+The first `setEntityAnimations` call on an entity auto-activates the registered clip matching `name` (or the first registered clip, if no exact match), so playback can start without a separate `changeAnimation` call. Pass `activate: false` to skip this and leave no clip selected until you call `changeAnimation` explicitly:
+
+```swift
+setEntityAnimations(entityId: redPlayer, filename: "running", withExtension: "untoldanim", name: "running", activate: false)
+```
+
+If a clip was already auto-activated and you want to deselect it, call `clearAnimation(entityId: redPlayer)`. It clears the active clip on the entity and any descendant animation components without removing the registered clips themselves.
+
 ---
 
 ### Step 4: Set the Animation to play

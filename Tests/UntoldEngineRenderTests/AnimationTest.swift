@@ -77,6 +77,35 @@ final class AnimationTests: BaseRenderSetup {
         XCTAssertEqual(animationComponent.currentTime, 0.5, accuracy: 0.0001)
     }
 
+    func test_clearAnimationDeselectsCurrentClip() {
+        guard let player = findEntity(name: "player") else {
+            XCTFail("Missing player entity")
+            return
+        }
+
+        XCTAssertEqual(getCurrentAnimationName(entityId: player), "running")
+
+        clearAnimation(entityId: player)
+
+        XCTAssertNil(getCurrentAnimationName(entityId: player))
+        XCTAssertTrue(getAllAnimationClips(entityId: player).contains("running"))
+    }
+
+    func test_setEntityAnimationsSkipsAutoActivationWhenActivateIsFalse() {
+        guard let player = findEntity(name: "player") else {
+            XCTFail("Missing player entity")
+            return
+        }
+
+        clearAnimation(entityId: player)
+        XCTAssertNil(getCurrentAnimationName(entityId: player))
+
+        setEntityAnimations(entityId: player, filename: "running", withExtension: "untold", name: "running", activate: false)
+
+        XCTAssertNil(getCurrentAnimationName(entityId: player))
+        XCTAssertTrue(getAllAnimationClips(entityId: player).contains("running"))
+    }
+
     func test_rotationOnlyClipPreservesRestTranslation() throws {
         let restTransform = matrix4x4Translation(0.25, 1.5, -0.75)
 
