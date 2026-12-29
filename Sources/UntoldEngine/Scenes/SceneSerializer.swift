@@ -177,6 +177,12 @@ enum TextPlacementModeData: String, Codable {
     case screenSpace
 }
 
+enum TextScreenAnchorData: String, Codable {
+    case topLeft, topCenter, topRight
+    case centerLeft, center, centerRight
+    case bottomLeft, bottomCenter, bottomRight
+}
+
 struct TextData: Codable {
     var text: String = ""
     /// Same bare filename `TextComponent.fontAsset` already holds -- resolved back through
@@ -186,7 +192,8 @@ struct TextData: Codable {
     var color: simd_float4 = .init(1, 1, 1, 1)
     var size: Float = 1.0
     var placementMode: TextPlacementModeData = .worldSpace
-    var screenPosition: simd_float2 = .zero
+    var screenAnchor: TextScreenAnchorData = .topLeft
+    var screenOffset: simd_float2 = .zero
 }
 
 struct EnvironmentData: Codable {
@@ -685,7 +692,37 @@ private func applyDeserializedText(entityId: EntityID, entityData: EntityData) {
     )
 
     if textData.placementMode == .screenSpace {
-        setEntityTextScreenPosition(entityId: entityId, position: textData.screenPosition)
+        setEntityTextScreenPosition(
+            entityId: entityId, anchor: textScreenAnchor(from: textData.screenAnchor), offset: textData.screenOffset
+        )
+    }
+}
+
+private func textScreenAnchor(from data: TextScreenAnchorData) -> TextScreenAnchor {
+    switch data {
+    case .topLeft: .topLeft
+    case .topCenter: .topCenter
+    case .topRight: .topRight
+    case .centerLeft: .centerLeft
+    case .center: .center
+    case .centerRight: .centerRight
+    case .bottomLeft: .bottomLeft
+    case .bottomCenter: .bottomCenter
+    case .bottomRight: .bottomRight
+    }
+}
+
+private func textScreenAnchorData(from anchor: TextScreenAnchor) -> TextScreenAnchorData {
+    switch anchor {
+    case .topLeft: .topLeft
+    case .topCenter: .topCenter
+    case .topRight: .topRight
+    case .centerLeft: .centerLeft
+    case .center: .center
+    case .centerRight: .centerRight
+    case .bottomLeft: .bottomLeft
+    case .bottomCenter: .bottomCenter
+    case .bottomRight: .bottomRight
     }
 }
 
@@ -1085,7 +1122,8 @@ public func serializeScene() -> SceneData {
                 color: textComponent.color,
                 size: textComponent.size,
                 placementMode: textComponent.placementMode == .screenSpace ? .screenSpace : .worldSpace,
-                screenPosition: textComponent.screenPosition
+                screenAnchor: textScreenAnchorData(from: textComponent.screenAnchor),
+                screenOffset: textComponent.screenOffset
             )
         }
 
