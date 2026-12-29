@@ -1119,6 +1119,27 @@ public func getCurrentAnimationName(entityId: EntityID) -> String? {
         .first(where: { $0.1.currentAnimation != nil })?.1.currentAnimation?.name
 }
 
+/// Deselects the active clip on the entity (and any modular-asset descendants
+/// sharing its skeleton), leaving all registered clips in place.
+///
+/// Use this to undo `setEntityAnimations`'s automatic first-clip activation,
+/// or to stop playback entirely without picking a new clip. Call
+/// `changeAnimation` afterward to resume playback.
+public func clearAnimation(entityId: EntityID) {
+    guard hasAnyAnimationComponent(entityId: entityId) else {
+        handleError(.noAnimationComponent, entityId)
+        return
+    }
+
+    for (_, animationComponent) in animationComponentsForEntityOrDescendants(entityId: entityId) {
+        animationComponent.transition.cancel()
+        animationComponent.currentAnimation = nil
+        animationComponent.currentTime = 0
+        animationComponent.pause = false
+        animationComponent.rootMotion.resetHistory()
+    }
+}
+
 /// Samples a named joint at a clip time without changing the displayed pose.
 /// Returns world space. Call on the engine update thread after mesh loading.
 /// Returns nil if `name` has no registered clip, `jointName` is not found in the skeleton, or the

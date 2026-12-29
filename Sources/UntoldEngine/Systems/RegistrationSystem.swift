@@ -3996,7 +3996,17 @@ func removeEntityMesh(entityId: EntityID) {
     }
 }
 
-public func setEntityAnimations(entityId: EntityID, filename: String, withExtension: String? = nil, name: String) {
+/// Registers the clips in `filename` on `entityId` (and any modular-asset
+/// descendants sharing its skeleton) under `name`.
+///
+/// When this is the entity's first `setEntityAnimations` call, the clip
+/// matching `name` (or the first registered clip, if no exact match) becomes
+/// the active clip automatically, unless `activate` is `false`. Subsequent
+/// calls never auto-activate, since `currentAnimation` is no longer `nil`;
+/// pass clips explicitly to `changeAnimation` afterward instead. Use
+/// `clearAnimation(entityId:)` to deselect an auto-activated clip after the
+/// fact.
+public func setEntityAnimations(entityId: EntityID, filename: String, withExtension: String? = nil, name: String, activate: Bool = true) {
     let (filename, withExtension) = resolveAssetFilenameExtension(filename, withExtension)
     let targetEntityIds = resolveAnimationBindingTargetEntities(entityId: entityId)
     guard targetEntityIds.contains(where: { scene.get(component: SkeletonComponent.self, for: $0) != nil }) else {
@@ -4038,7 +4048,8 @@ public func setEntityAnimations(entityId: EntityID, filename: String, withExtens
                 let registeredNames = registerRuntimeAnimationClips(runtimeClips, preferredName: name, to: animationComponent)
                 appendAnimationSourceURLIfNeeded(url, to: animationComponent)
 
-                if animationComponent.currentAnimation == nil,
+                if activate,
+                   animationComponent.currentAnimation == nil,
                    let selectedName = registeredNames.first(where: { $0 == name }) ?? registeredNames.first,
                    let selectedClip = animationComponent.animationClips[selectedName]
                 {
