@@ -952,7 +952,7 @@ final class RenderGraphBuilderTest: BaseRenderSetup {
         XCTAssertNotNil(graph["outputTransform"], "Output transform pass should exist")
 
         // Verify final pass
-        XCTAssertEqual(finalPassID, "outputTransform", "Final pass should be outputTransform")
+        XCTAssertEqual(finalPassID, "image", "Final pass should be image")
     }
 
     func testBuildGameModeGraph_GridMode() throws {
@@ -1032,6 +1032,7 @@ final class RenderGraphBuilderTest: BaseRenderSetup {
             ("gaussian", "precomp"),
             ("precomp", "look"),
             ("look", "outputTransform"),
+            ("outputTransform", "image"),
         ])
     }
 
@@ -1043,7 +1044,7 @@ final class RenderGraphBuilderTest: BaseRenderSetup {
 
         let (graph, finalPassID) = try buildGameModeGraph()
 
-        XCTAssertEqual(finalPassID, "outputTransform", "Final pass should be outputTransform")
+        XCTAssertEqual(finalPassID, "image", "Final pass should be image")
         XCTAssertNotNil(graph["wireframe"], "Wireframe pass should exist")
         XCTAssertNotNil(graph["spatialDebug"], "Spatial debug pass should exist")
         XCTAssertEqual(graph["wireframe"]?.dependencies, ["transparency"],
@@ -1091,7 +1092,7 @@ final class RenderGraphBuilderTest: BaseRenderSetup {
 
         let (graph, finalPassID) = try buildGameModeGraph()
 
-        XCTAssertEqual(finalPassID, "outputTransform", "Final pass should be outputTransform")
+        XCTAssertEqual(finalPassID, "image", "Final pass should be image")
         XCTAssertNotNil(graph["look"], "Look pass should exist")
         XCTAssertNotNil(graph["fxaaEdgeDebug"], "FXAA edge debug pass should exist")
         XCTAssertNil(graph["fxaa"], "Normal FXAA pass should not exist when viewing FXAA edge debug")
@@ -1109,7 +1110,7 @@ final class RenderGraphBuilderTest: BaseRenderSetup {
 
         let (graph, finalPassID) = try buildGameModeGraph()
 
-        XCTAssertEqual(finalPassID, "outputTransform", "Final pass should be outputTransform")
+        XCTAssertEqual(finalPassID, "image", "Final pass should be image")
         XCTAssertNotNil(graph["look"], "Look pass should exist")
         XCTAssertNil(graph["fxaa"], "FXAA pass should not exist when SMAA is active")
         XCTAssertNotNil(graph["smaaEdges"], "SMAA edge pass should exist")
@@ -1137,7 +1138,7 @@ final class RenderGraphBuilderTest: BaseRenderSetup {
 
         let (graph, finalPassID) = try buildGameModeGraph()
 
-        XCTAssertEqual(finalPassID, "outputTransform", "Final pass should be outputTransform")
+        XCTAssertEqual(finalPassID, "image", "Final pass should be image")
         XCTAssertNotNil(graph["smaaEdges"], "SMAA edge pass should exist for edge debug")
         XCTAssertNil(graph["smaaBlendWeights"], "SMAA blend pass should not run for edge debug")
         XCTAssertNil(graph["smaaNeighborhood"], "SMAA neighborhood pass should not run for edge debug")
@@ -1159,7 +1160,7 @@ final class RenderGraphBuilderTest: BaseRenderSetup {
 
         let (graph, finalPassID) = try buildGameModeGraph()
 
-        XCTAssertEqual(finalPassID, "outputTransform", "Final pass should be outputTransform")
+        XCTAssertEqual(finalPassID, "image", "Final pass should be image")
         XCTAssertNotNil(graph["smaaEdges"], "SMAA edge pass should exist for blend debug")
         XCTAssertNotNil(graph["smaaBlendWeights"], "SMAA blend pass should exist for blend debug")
         XCTAssertNil(graph["smaaNeighborhood"], "SMAA neighborhood pass should not run for blend debug")
@@ -1183,7 +1184,7 @@ final class RenderGraphBuilderTest: BaseRenderSetup {
 
         let (graph, finalPassID) = try buildGameModeGraph()
 
-        XCTAssertEqual(finalPassID, "outputTransform", "Final pass should be outputTransform")
+        XCTAssertEqual(finalPassID, "image", "Final pass should be image")
         XCTAssertNotNil(graph["smaaEdges"], "SMAA edge pass should exist for difference debug")
         XCTAssertNotNil(graph["smaaBlendWeights"], "SMAA blend pass should exist for difference debug")
         XCTAssertNotNil(graph["smaaNeighborhood"], "SMAA neighborhood pass should exist for difference debug")
@@ -1216,7 +1217,7 @@ final class RenderGraphBuilderTest: BaseRenderSetup {
 
         let (graph, finalPassID) = try buildGameModeGraph()
 
-        XCTAssertEqual(finalPassID, "outputTransform")
+        XCTAssertEqual(finalPassID, "image")
         XCTAssertNil(graph["fxaa"], "No FXAA pass when antiAliasingMode is .none")
         XCTAssertNil(graph["smaaEdges"], "No SMAA edges pass when antiAliasingMode is .none")
         XCTAssertNil(graph["smaaBlendWeights"], "No SMAA blend-weight pass when antiAliasingMode is .none")
@@ -1247,7 +1248,7 @@ final class RenderGraphBuilderTest: BaseRenderSetup {
         XCTAssertEqual(renderInfo.offscreenRenderPassDescriptor.colorAttachments[0].texture?.sampleCount, 4)
         XCTAssertEqual(renderInfo.offscreenRenderPassDescriptor.colorAttachments[5].storeAction, .multisampleResolve)
         XCTAssertEqual(renderInfo.offscreenRenderPassDescriptor.depthAttachment.storeAction, .multisampleResolve)
-        XCTAssertEqual(finalPassID, "outputTransform")
+        XCTAssertEqual(finalPassID, "image")
         XCTAssertNil(graph["fxaa"], "MSAA is resolved during the opaque pass, so no FXAA pass should be inserted")
         XCTAssertNil(graph["smaaEdges"], "MSAA is resolved during the opaque pass, so no SMAA edge pass should be inserted")
         XCTAssertNil(graph["smaaBlendWeights"], "MSAA should not run the SMAA blend-weight pass")
@@ -1276,7 +1277,7 @@ final class RenderGraphBuilderTest: BaseRenderSetup {
             let (graph, finalPassID) = try buildGameModeGraph()
             XCTAssertEqual(Set(graph.keys), baseKeys,
                            "Graph pass set must equal .lit mode for .\(mode) debug mode")
-            XCTAssertEqual(finalPassID, "outputTransform",
+            XCTAssertEqual(finalPassID, "image",
                            "Final pass must be outputTransform in .\(mode) debug mode")
         }
     }

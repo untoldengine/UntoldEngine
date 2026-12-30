@@ -1,0 +1,99 @@
+//
+//  ImageSystem.swift
+//  Untold Engine
+//
+// Copyright (C) Untold Engine Studios
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+import Foundation
+import simd
+
+/// Attaches an Image component to `entityId`, loading `imageAsset` (a sprite texture baked by
+/// `untoldengine texbake`: a `.utex` file, resolved the same way other engine assets are).
+///
+/// The image is a screen-space HUD element by default, anchored to the top-left of the
+/// viewport at `screenOffset` zero -- use `setImageScreenAnchor` to change that.
+public func setEntityImage(
+    entityId: EntityID,
+    imageAsset: String,
+    withExtension: String? = nil,
+    size: simd_float2 = .init(64, 64),
+    tint: simd_float4 = .init(1, 1, 1, 1)
+) {
+    registerComponent(entityId: entityId, componentType: ImageComponent.self)
+    guard let imageComponent = scene.get(component: ImageComponent.self, for: entityId) else {
+        handleError(.noImageComponent, entityId)
+        return
+    }
+
+    let (filename, ext) = resolveAssetFilenameExtension(imageAsset, withExtension)
+    guard let imageURL = resolveProbedAssetURL(filename: filename, ext: ext, probeExtensions: ["utex"]) else {
+        handleError(.imageAssetNotFound, filename)
+        return
+    }
+
+    imageComponent.imageAsset = filename
+    imageComponent.size = size
+    imageComponent.tint = tint
+    imageComponent.image = ImageAssetLoader.load(url: imageURL, device: renderInfo.device)
+}
+
+public func updateImageTint(entityId: EntityID, tint: simd_float4) {
+    guard let imageComponent = scene.get(component: ImageComponent.self, for: entityId) else {
+        handleError(.noImageComponent, entityId)
+        return
+    }
+    imageComponent.tint = tint
+}
+
+public func getImageTint(entityId: EntityID) -> simd_float4 {
+    guard let imageComponent = scene.get(component: ImageComponent.self, for: entityId) else {
+        handleError(.noImageComponent, entityId)
+        return .init(1, 1, 1, 1)
+    }
+    return imageComponent.tint
+}
+
+public func updateImageSize(entityId: EntityID, size: simd_float2) {
+    guard let imageComponent = scene.get(component: ImageComponent.self, for: entityId) else {
+        handleError(.noImageComponent, entityId)
+        return
+    }
+    imageComponent.size = size
+}
+
+public func getImageSize(entityId: EntityID) -> simd_float2 {
+    guard let imageComponent = scene.get(component: ImageComponent.self, for: entityId) else {
+        handleError(.noImageComponent, entityId)
+        return .zero
+    }
+    return imageComponent.size
+}
+
+/// Sets the normalized sub-region of the texture to sample (xy = origin, zw = size),
+/// reserved for a future sprite-sheet/atlas feature.
+public func updateImageUVRect(entityId: EntityID, uvRect: simd_float4) {
+    guard let imageComponent = scene.get(component: ImageComponent.self, for: entityId) else {
+        handleError(.noImageComponent, entityId)
+        return
+    }
+    imageComponent.uvRect = uvRect
+}
+
+/// Pins the entity's image at a fixed anchor point on screen, offset by a pixel amount
+/// (y-down) from that anchor, same convention as `setEntityTextScreenPosition`. Not
+/// supported in XR stereo rendering; the image render pass silently skips all entities
+/// while renderInfo.isXRStereoMode is true.
+public func setImageScreenAnchor(
+    entityId: EntityID, anchor: TextScreenAnchor = .topLeft, offset: simd_float2 = .zero
+) {
+    guard let imageComponent = scene.get(component: ImageComponent.self, for: entityId) else {
+        handleError(.noImageComponent, entityId)
+        return
+    }
+    imageComponent.screenAnchor = anchor
+    imageComponent.screenOffset = offset
+}

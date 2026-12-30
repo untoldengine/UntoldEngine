@@ -38,6 +38,7 @@ using namespace metal;
 #include "../Shaders/TransparencyShader.metal"
 #include "../Shaders/WireframeShader.metal"
 #include "../Shaders/TextShader.metal"
+#include "../Shaders/ImageShader.metal"
 #include "../Shaders/SSAOBlurShader.metal"
 #include "../Shaders/FrustumCullingCompute.metal"
 #include "../Shaders/HZBCompute.metal"

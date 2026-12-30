@@ -102,6 +102,8 @@ public enum ErrorHandlingSystem: Int, Error, CustomStringConvertible {
     case noTextComponent = 1090
     case fontAssetNotFound = 1091
     case fontMetricsDecodeFailed = 1092
+    case noImageComponent = 1093
+    case imageAssetNotFound = 1094
 
     public var description: String {
         switch self {
@@ -287,6 +289,10 @@ public enum ErrorHandlingSystem: Int, Error, CustomStringConvertible {
             return "Font asset not found"
         case .fontMetricsDecodeFailed:
             return "Could not decode the font's .fontmetrics.json sidecar"
+        case .noImageComponent:
+            return "Does not have an Image component"
+        case .imageAssetNotFound:
+            return "Image asset not found"
         }
     }
 }

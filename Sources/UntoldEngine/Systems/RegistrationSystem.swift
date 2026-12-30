@@ -174,6 +174,10 @@ private func registerComponentCleanupHandlers() {
         removeEntityText(entityId: entityId)
     }
 
+    ComponentRegistry.register(componentType: ImageComponent.self, handlerId: "image", priority: 30) { entityId in
+        removeEntityImage(entityId: entityId)
+    }
+
     ComponentRegistry.register(componentType: StaticBatchComponent.self, handlerId: "staticBatch", priority: 30) { entityId in
         removeEntityStaticBatch(entityId: entityId)
     }
@@ -4136,6 +4140,13 @@ func removeEntityText(entityId: EntityID) {
         textComponent.fontAtlas = nil
         textComponent.cachedInstanceBuffer = nil
         scene.remove(component: TextComponent.self, from: entityId)
+    }
+}
+
+func removeEntityImage(entityId: EntityID) {
+    if let imageComponent = scene.get(component: ImageComponent.self, for: entityId) {
+        imageComponent.image = nil
+        scene.remove(component: ImageComponent.self, from: entityId)
     }
 }
 

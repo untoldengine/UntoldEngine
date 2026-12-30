@@ -1288,6 +1288,23 @@ public func InitTextScreenPipeline() -> RenderPipeline? {
     )
 }
 
+/// The image pass runs after the output-transform pass, writing directly into the drawable
+/// (see RenderStage.afterOutput), so it must target the drawable's own present formats --
+/// not wf.sceneColor, which is the offscreen/deferred scene color the text pipelines target.
+public func InitImageScreenPipeline() -> RenderPipeline? {
+    CreatePipeline(
+        vertexShader: "vertexImageScreenShader",
+        fragmentShader: "fragmentImageShader",
+        vertexDescriptor: createImageVertexDescriptor(),
+        colorFormats: [renderInfo.presentColorPixelFormat],
+        depthFormat: renderInfo.presentDepthPixelFormat,
+        depthCompareFunction: .always,
+        depthEnabled: false,
+        blendMode: .alphaStraight,
+        name: "Image Screen Pipeline"
+    )
+}
+
 public func InitWireframeOcclusionDepthPipeline() -> RenderPipeline? {
     CreatePipeline(
         vertexShader: "vertexModelShader",
@@ -1387,6 +1404,7 @@ public func DefaultPipeLines() -> [(RenderPipelineType, RenderPipelineInitBlock)
         (.meshOccluderShell, InitMeshOccluderShellPipeline),
         (.text, InitTextPipeline),
         (.textScreen, InitTextScreenPipeline),
+        (.imageScreen, InitImageScreenPipeline),
     ]
 }
 

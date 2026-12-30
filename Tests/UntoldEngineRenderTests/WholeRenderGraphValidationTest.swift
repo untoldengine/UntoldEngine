@@ -284,4 +284,50 @@ final class WholeRenderGraphValidationTest: BaseRenderSetup {
             ]
         )
     }
+
+    // MARK: - Screen-space image pass / .afterOutput stage (#1478)
+
+    /// The built-in image pass must be the terminal node of the main chain, depending on
+    /// outputTransform directly -- so screen-space UI always runs after post-processing/output
+    /// is fully resolved into the drawable, never before.
+    func testImagePassIsTerminalNodeDependingOnOutputTransform() throws {
+        let (graph, finalPassID) = try buildGameModeGraph()
+
+        let imagePass = try XCTUnwrap(graph["image"])
+        XCTAssertTrue(imagePass.dependencies.contains("outputTransform"))
+        XCTAssertEqual(finalPassID, "image")
+    }
+
+    private final class AfterOutputProbeExtension: RenderExtension, @unchecked Sendable {
+        let id: String
+        let passID: String
+
+        init(id: String) {
+            self.id = id
+            passID = "\(id).probe"
+        }
+
+        func registerResources(_: RenderResourceRegistry) {}
+
+        func buildGraph(_ builder: inout RenderGraphBuilder, context _: RenderGraphBuildContext) {
+            builder.addPass(id: passID, stage: .afterOutput, execute: nil)
+        }
+    }
+
+    /// A RenderExtension registered at the new `.afterOutput` stage must be spliced in between
+    /// outputTransform and the built-in image pass, giving future UI work (hit-testing,
+    /// buttons) a real hook at the same point the image pass itself uses.
+    func testAfterOutputStageExtensionRunsBetweenOutputTransformAndImagePass() throws {
+        let renderExtension = AfterOutputProbeExtension(id: "test.afterOutput.probe")
+        setRendering(.extensions(.register(renderExtension)))
+
+        let (graph, _) = try buildGameModeGraph()
+
+        let probePass = try XCTUnwrap(graph[renderExtension.passID])
+        XCTAssertTrue(probePass.dependencies.contains("outputTransform"))
+
+        let imagePass = try XCTUnwrap(graph["image"])
+        XCTAssertTrue(imagePass.dependencies.contains(renderExtension.passID))
+        XCTAssertFalse(imagePass.dependencies.contains("outputTransform"))
+    }
 }

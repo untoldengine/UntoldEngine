@@ -109,6 +109,7 @@ public enum RenderStage: String, CaseIterable, Sendable {
     case beforeComposite
     case beforeLook
     case beforeOutput
+    case afterOutput
 }
 
 public enum RenderGraphEnginePassDependency: String, CaseIterable, Sendable {
@@ -204,7 +205,7 @@ public struct SceneRenderTargetAccess {
         switch stage {
         case .afterOpaqueLighting, .beforeTransparency, .afterTransparency, .beforePostProcess:
             return true
-        case .frameStart, .beforeShadows, .afterPostProcess, .beforeComposite, .beforeLook, .beforeOutput:
+        case .frameStart, .beforeShadows, .afterPostProcess, .beforeComposite, .beforeLook, .beforeOutput, .afterOutput:
             return false
         }
     }

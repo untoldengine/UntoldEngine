@@ -40,15 +40,15 @@ final class UpdateiOSRenderingSystemTest: BaseRenderSetup {
         XCTAssertNotNil(graph["outputTransform"], "Output transform pass should exist")
 
         // Verify the final pass ID is correct
-        XCTAssertEqual(finalPassID, "outputTransform", "Final pass ID should be outputTransform")
+        XCTAssertEqual(finalPassID, "image", "Final pass ID should be image")
 
         // Verify the graph can be topologically sorted
         let sortedPasses = try topologicalSortGraph(graph: graph)
         XCTAssertTrue(sortedPasses.count > 0, "Sorted passes should not be empty")
 
-        // Verify outputTransform is the last pass
-        XCTAssertEqual(sortedPasses.last?.id, "outputTransform",
-                       "outputTransform should be the last pass in the sorted order")
+        // Verify image is the last pass
+        XCTAssertEqual(sortedPasses.last?.id, "image",
+                       "image should be the last pass in the sorted order")
     }
 
     func testUpdateiOSRenderingSystem_iOSModeHasBasePass() throws {
@@ -91,15 +91,15 @@ final class UpdateiOSRenderingSystemTest: BaseRenderSetup {
 
         let (graph, finalPassID) = try buildGameModeGraph()
 
-        // Verify final pass is outputTransform
-        XCTAssertEqual(finalPassID, "outputTransform", "buildGameModeGraph should return 'outputTransform' as final pass ID")
+        // Verify final pass is image
+        XCTAssertEqual(finalPassID, "image", "buildGameModeGraph should return 'image' as final pass ID")
 
         // Verify the dependency chain is correct
         let sortedPasses = try topologicalSortGraph(graph: graph)
 
-        // Verify outputTransform is the last pass
-        XCTAssertEqual(sortedPasses.last?.id, "outputTransform",
-                       "outputTransform should be the last pass in topological order")
+        // Verify image is the last pass
+        XCTAssertEqual(sortedPasses.last?.id, "image",
+                       "image should be the last pass in topological order")
     }
 
     func testUpdateiOSRenderingSystem_OutputTransformIsLastInTopologicalOrder() throws {
@@ -111,9 +111,9 @@ final class UpdateiOSRenderingSystemTest: BaseRenderSetup {
         // Sort the graph
         let sortedPasses = try topologicalSortGraph(graph: graph)
 
-        // Verify outputTransform is the last pass
-        XCTAssertEqual(sortedPasses.last?.id, "outputTransform",
-                       "outputTransform should be the last pass in the render graph")
+        // Verify image is the last pass
+        XCTAssertEqual(sortedPasses.last?.id, "image",
+                       "image should be the last pass in the render graph")
     }
 
     func testUpdateiOSRenderingSystem_iOSModeWithPostProcessing() throws {
@@ -145,6 +145,7 @@ final class UpdateiOSRenderingSystemTest: BaseRenderSetup {
             ("vignette", "precomp"),
             ("precomp", "look"),
             ("look", "outputTransform"),
+            ("outputTransform", "image"),
         ])
     }
 
@@ -192,7 +193,7 @@ final class UpdateiOSRenderingSystemTest: BaseRenderSetup {
         let sortedPasses = try topologicalSortGraph(graph: graph)
 
         XCTAssertTrue(sortedPasses.count > 0, "Should have a valid sorted pass list")
-        XCTAssertEqual(sortedPasses.last?.id, "outputTransform", "outputTransform should be the final pass")
+        XCTAssertEqual(sortedPasses.last?.id, "image", "image should be the final pass")
     }
 
     // MARK: - Comparison Tests
