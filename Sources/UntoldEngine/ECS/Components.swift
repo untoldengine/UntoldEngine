@@ -902,6 +902,21 @@ public class ImageComponent: Component {
     }
 }
 
+/// Layered onto an entity that already has an interactive ImageComponent (see
+/// `setEntityButton`), giving it per-state tint feedback that `updateButtons(at:isPressed:)`
+/// applies each frame -- hover and press are purely visual here; the click itself is just the
+/// existing image hit-test's entity, reported back by `updateButtons`.
+public class ButtonComponent: Component {
+    /// Applied when the button is neither hovered nor pressed.
+    public var normalTint: simd_float4 = .init(1, 1, 1, 1)
+    /// Applied while the pointer is over the button but not pressed.
+    public var hoverTint: simd_float4 = .init(1, 1, 1, 1)
+    /// Applied while the pointer is over the button and pressed.
+    public var pressedTint: simd_float4 = .init(1, 1, 1, 1)
+
+    public required init() {}
+}
+
 public class ScenegraphComponent: Component {
     var parent: EntityID = .invalid
     var level: Int = 0 // level 0 means no parent

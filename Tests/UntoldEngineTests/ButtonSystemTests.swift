@@ -1,0 +1,211 @@
+//
+//  ButtonSystemTests.swift
+//  UntoldEngine
+//
+//  updateButtons(at:isPressed:): hover/pressed tinting, press-edge click detection,
+//  and that it never reports a plain (non-Button) interactive image.
+//
+//
+// Copyright (C) Untold Engine Studios
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+import Foundation
+import Metal
+import simd
+@testable import UntoldEngine
+import XCTest
+
+@MainActor
+final class ButtonSystemTests: XCTestCase {
+    private var originalViewport: simd_float2!
+    private var originalXRStereoMode = false
+    private var previousAssetBasePath: URL?
+    private var previousDevice: MTLDevice?
+    private var tempRoot: URL!
+    private var hasRenderDevice = false
+
+    private let normalTint = simd_float4(1, 1, 1, 1)
+    private let hoverTint = simd_float4(0.9, 0.9, 0.9, 1)
+    private let pressedTint = simd_float4(0.7, 0.7, 0.7, 1)
+
+    override func setUp() async throws {
+        resetEngineTestState()
+        originalViewport = renderInfo.viewPort
+        originalXRStereoMode = renderInfo.isXRStereoMode
+        renderInfo.viewPort = simd_float2(1000, 1000)
+        renderInfo.isXRStereoMode = false
+        // Reset the "was pressed last call" runtime state deterministically.
+        _ = updateButtons(at: .zero, isPressed: false)
+
+        previousAssetBasePath = assetBasePath
+        previousDevice = renderInfo.device
+        tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ButtonSystemTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        assetBasePath = tempRoot
+        if let device = MTLCreateSystemDefaultDevice() {
+            renderInfo.device = device
+            hasRenderDevice = true
+        }
+        NativeTextureLoader.purgeSharedCache()
+    }
+
+    override func tearDown() async throws {
+        renderInfo.viewPort = originalViewport
+        renderInfo.isXRStereoMode = originalXRStereoMode
+        assetBasePath = previousAssetBasePath
+        if hasRenderDevice {
+            renderInfo.device = previousDevice
+        }
+        NativeTextureLoader.purgeSharedCache()
+        if let tempRoot {
+            try? FileManager.default.removeItem(at: tempRoot)
+        }
+        resetEngineTestState()
+    }
+
+    /// Writes a minimal valid single-mip 8x8 `.utex` file under Images/ and returns its URL.
+    /// Mirrors ImageSystemTests' fixture, local to this file per this codebase's convention
+    /// of each test file owning its own `.utex` fixture helper.
+    @discardableResult
+    private func writeMinimalUtex(named name: String, side: Int = 8) throws -> URL {
+        let pixelFormat: UInt32 = 186 // ASTC 4x4 sRGB (MTLPixelFormat.astc_4x4_sRGB)
+        let blockW: UInt8 = 4
+        let blockH: UInt8 = 4
+        let blocks = max(1, (side + Int(blockW) - 1) / Int(blockW))
+        let totalPayload = UInt32(blocks * blocks * 16)
+
+        let header = NativeTexHeader(
+            flags: NativeTexFlags.hasAlpha,
+            width: UInt32(side),
+            height: UInt32(side),
+            mipCount: 1,
+            pixelFormat: pixelFormat,
+            blockWidth: blockW,
+            blockHeight: blockH,
+            payloadOffset: NativeTexFormat.payloadOffset(mipCount: 1),
+            totalPayloadSize: totalPayload
+        )
+
+        let writer = UntoldBinaryWriter()
+        header.encode(to: writer)
+        NativeTexMipEntry(byteOffset: 0, byteSize: totalPayload, widthPx: UInt32(side), heightPx: UInt32(side)).encode(to: writer)
+        writer.writeData(Data(count: Int(totalPayload)))
+
+        let imagesDir = tempRoot.appendingPathComponent("Images", isDirectory: true)
+        try FileManager.default.createDirectory(at: imagesDir, withIntermediateDirectories: true)
+        let url = imagesDir.appendingPathComponent("\(name).utex")
+        try writer.data.write(to: url)
+        return url
+    }
+
+    /// Attaches Image + Button components directly, bypassing texture loading -- tint-state
+    /// logic never reads the backing texture.
+    @discardableResult
+    private func makeButton(
+        anchor: TextScreenAnchor = .topLeft,
+        offset: simd_float2 = .zero,
+        size: simd_float2 = .init(100, 50)
+    ) -> EntityID {
+        let entityId = createEntity()
+        registerComponent(entityId: entityId, componentType: ImageComponent.self)
+        let image = scene.get(component: ImageComponent.self, for: entityId)!
+        image.screenAnchor = anchor
+        image.screenOffset = offset
+        image.size = size
+        image.interactive = true
+
+        registerComponent(entityId: entityId, componentType: ButtonComponent.self)
+        let button = scene.get(component: ButtonComponent.self, for: entityId)!
+        button.normalTint = normalTint
+        button.hoverTint = hoverTint
+        button.pressedTint = pressedTint
+        return entityId
+    }
+
+    func testSetEntityButtonAttachesBothComponentsWithTints() throws {
+        try XCTSkipUnless(hasRenderDevice, "no Metal device on this machine")
+        try writeMinimalUtex(named: "TestButton")
+
+        let entityId = createEntity()
+        setEntityButton(entityId: entityId, imageAsset: "TestButton", normalTint: normalTint, hoverTint: hoverTint, pressedTint: pressedTint)
+
+        let image = try XCTUnwrap(scene.get(component: ImageComponent.self, for: entityId))
+        XCTAssertTrue(image.interactive)
+
+        let button = try XCTUnwrap(scene.get(component: ButtonComponent.self, for: entityId))
+        XCTAssertEqual(button.normalTint, normalTint)
+        XCTAssertEqual(button.hoverTint, hoverTint)
+        XCTAssertEqual(button.pressedTint, pressedTint)
+    }
+
+    func testHoveringSetsHoverTintAndReportsHoveredEntity() throws {
+        let entityId = makeButton()
+        let result = updateButtons(at: simd_float2(50, 25), isPressed: false)
+
+        XCTAssertEqual(result.hoveredEntityId, entityId)
+        XCTAssertNil(result.clickedEntityId)
+        let image = try XCTUnwrap(scene.get(component: ImageComponent.self, for: entityId))
+        XCTAssertEqual(image.tint, hoverTint)
+    }
+
+    func testHoveringWhilePressedSetsPressedTint() throws {
+        let entityId = makeButton()
+        _ = updateButtons(at: simd_float2(50, 25), isPressed: true)
+
+        let image = try XCTUnwrap(scene.get(component: ImageComponent.self, for: entityId))
+        XCTAssertEqual(image.tint, pressedTint)
+    }
+
+    func testNotHoveringAnyButtonResetsToNormalTintAndReportsNilHover() throws {
+        let entityId = makeButton()
+        _ = updateButtons(at: simd_float2(50, 25), isPressed: false) // hover first
+        let result = updateButtons(at: simd_float2(900, 900), isPressed: false) // then move off
+
+        XCTAssertNil(result.hoveredEntityId)
+        let image = try XCTUnwrap(scene.get(component: ImageComponent.self, for: entityId))
+        XCTAssertEqual(image.tint, normalTint)
+    }
+
+    func testClickFiresOnlyOnThePressDownEdge() {
+        let entityId = makeButton()
+        let point = simd_float2(50, 25)
+
+        let firstPress = updateButtons(at: point, isPressed: true)
+        XCTAssertEqual(firstPress.clickedEntityId, entityId)
+
+        let stillHeld = updateButtons(at: point, isPressed: true)
+        XCTAssertNil(stillHeld.clickedEntityId, "holding the button down must not re-fire a click")
+
+        let released = updateButtons(at: point, isPressed: false)
+        XCTAssertNil(released.clickedEntityId)
+
+        let secondPress = updateButtons(at: point, isPressed: true)
+        XCTAssertEqual(secondPress.clickedEntityId, entityId, "a new press-down edge should click again")
+    }
+
+    func testPlainInteractiveImageWithoutButtonComponentIsNeverReported() throws {
+        let entityId = createEntity()
+        registerComponent(entityId: entityId, componentType: ImageComponent.self)
+        let image = try XCTUnwrap(scene.get(component: ImageComponent.self, for: entityId))
+        image.size = .init(100, 50)
+        image.interactive = true
+
+        let result = updateButtons(at: simd_float2(50, 25), isPressed: true)
+        XCTAssertNil(result.hoveredEntityId)
+        XCTAssertNil(result.clickedEntityId)
+    }
+
+    func testDestroyEntityRemovesTheButtonComponent() {
+        let entityId = makeButton()
+        XCTAssertNotNil(scene.get(component: ButtonComponent.self, for: entityId))
+
+        destroyEntity(entityId: entityId)
+        finalizePendingDestroys()
+
+        XCTAssertNil(scene.get(component: ButtonComponent.self, for: entityId))
+    }
+}

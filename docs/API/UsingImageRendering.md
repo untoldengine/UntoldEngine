@@ -96,7 +96,7 @@ setImageInteractive(entityId: button, true)
 public func hitTestImage(at point: simd_float2) -> ImageHit?
 ```
 
-Like the rest of the input system, this is a plain function you poll each frame — there's no callback/delegate. Combine it with your own press-edge tracking the same way 3D picking already works in this engine:
+Like the rest of the input system, this is a plain function you poll each frame — there's no callback/delegate. The no-argument form reads the current pointer position for you:
 
 ```swift
 var wasLeftMousePressed = false
@@ -104,8 +104,7 @@ var wasLeftMousePressed = false
 func handleInput() {
     let input = InputSystem.shared
     if input.keyState.leftMousePressed, !wasLeftMousePressed {
-        let point = simd_float2(input.mouseX, renderInfo.viewPort.y - input.mouseY)
-        if let hit = hitTestImage(at: point) {
+        if let hit = hitTestImage() {
             // hit.entityId was clicked
         }
     }
@@ -113,11 +112,74 @@ func handleInput() {
 }
 ```
 
-`point` must be in the same top-left-origin, y-down pixel space as `renderInfo.viewPort` and the image rects themselves:
-- **macOS**: `InputSystem.shared.mouseX/mouseY` is AppKit's bottom-left-origin, y-up — flip the y axis as shown above.
-- **iOS**: `getIOSTouchState().tapX/tapY` is already top-left-origin, y-down — pass it through unchanged.
+If you already have a point in some other space (e.g. testing, or a custom cursor), pass it explicitly with `hitTestImage(at:)` instead — but it must already be in the same top-left-origin, y-down pixel space as `renderInfo.viewPort` and the image rects themselves. `currentScreenPointerPosition()` is what the no-argument form calls internally, and handles this for you:
+- **macOS**: `InputSystem.shared.mouseX/mouseY` is AppKit's bottom-left-origin, y-up — flipped.
+- **iOS**: `getIOSTouchState().tapX/tapY` is already top-left-origin, y-down — passed through unchanged.
 
 **No z-order in v1.** Images have no paint-order/z-index concept, so if more than one interactive image's rect contains the point, which one `hitTestImage` returns is unspecified. In practice this only matters for overlapping interactive elements — keep those non-overlapping, or treat it as a future enhancement (same spirit as the deferred sprite-sheet/atlas feature above).
+
+---
+
+## Buttons
+
+A button is an interactive image with per-state tint feedback. `setEntityButton` is a thin convenience over `setEntityImage(..., interactive: true)` plus a `Button` component holding the three tints:
+
+```swift
+let startButton = createEntity()
+setEntityButton(
+    entityId: startButton,
+    imageAsset: "start_button",
+    size: simd_float2(128, 48),
+    normalTint: simd_float4(1, 1, 1, 1),
+    hoverTint: simd_float4(0.9, 0.9, 0.9, 1),
+    pressedTint: simd_float4(0.7, 0.7, 0.7, 1)
+)
+setImageScreenAnchor(entityId: startButton, anchor: .center)
+```
+
+```swift
+public func setEntityButton(
+    entityId: EntityID,
+    imageAsset: String,
+    withExtension: String? = nil,
+    size: simd_float2 = .init(128, 48),
+    normalTint: simd_float4 = .init(1, 1, 1, 1),
+    hoverTint: simd_float4 = .init(1, 1, 1, 1),
+    pressedTint: simd_float4 = .init(1, 1, 1, 1)
+)
+```
+
+All three tints default to opaque white (no visual change) — pass your own to get a hover/press highlight. Change them later with `updateButtonTints(entityId:normalTint:hoverTint:pressedTint:)`.
+
+Poll `updateButtons(isPressed:)` once per frame — it updates every button's tint for you (hover/pressed/normal) and tells you which button is hovered and which was just clicked:
+
+```swift
+public func updateButtons(isPressed: Bool) -> ButtonUpdateResult
+// struct ButtonUpdateResult { let hoveredEntityId: EntityID?; let clickedEntityId: EntityID? }
+```
+
+```swift
+func handleInput() {
+    let input = InputSystem.shared
+    let result = updateButtons(isPressed: input.keyState.leftMousePressed)
+
+    if let clicked = result.clickedEntityId, clicked == startButton {
+        // handle the click
+    }
+}
+```
+
+`updateButtons` reads the current pointer position via `currentScreenPointerPosition()` and reuses `hitTestImage` internally (see the Hit-Testing section above for the point-space conversion it handles for you), so its "no z-order" limitation carries over to overlapping buttons too. If you need to pass a specific point instead (testing, a custom cursor), use `updateButtons(at:isPressed:)`.
+
+**Click fires on the press-down edge, not on release.** `clickedEntityId` is set the frame `isPressed` transitions from `false` to `true` while hovering a button — holding the button down doesn't re-fire it, and there's no "drag off before releasing cancels the click" tracking in v1.
+
+**No auto-created label.** A button's caption, if any, is just a separate screen-space `Text` entity (see `docs/API/UsingTextRendering.md`) positioned with the same anchor/offset as the button:
+
+```swift
+let label = createEntity()
+setEntityText(entityId: label, text: "Start", fontAsset: "Inter")
+setEntityTextScreenPosition(entityId: label, anchor: .center)
+```
 
 ---
 

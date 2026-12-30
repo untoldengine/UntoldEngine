@@ -178,6 +178,10 @@ private func registerComponentCleanupHandlers() {
         removeEntityImage(entityId: entityId)
     }
 
+    ComponentRegistry.register(componentType: ButtonComponent.self, handlerId: "button", priority: 30) { entityId in
+        removeEntityButton(entityId: entityId)
+    }
+
     ComponentRegistry.register(componentType: StaticBatchComponent.self, handlerId: "staticBatch", priority: 30) { entityId in
         removeEntityStaticBatch(entityId: entityId)
     }
@@ -4147,6 +4151,12 @@ func removeEntityImage(entityId: EntityID) {
     if let imageComponent = scene.get(component: ImageComponent.self, for: entityId) {
         imageComponent.image = nil
         scene.remove(component: ImageComponent.self, from: entityId)
+    }
+}
+
+func removeEntityButton(entityId: EntityID) {
+    if scene.get(component: ButtonComponent.self, for: entityId) != nil {
+        scene.remove(component: ButtonComponent.self, from: entityId)
     }
 }
 

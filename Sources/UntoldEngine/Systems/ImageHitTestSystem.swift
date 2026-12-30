@@ -49,3 +49,10 @@ public func hitTestImage(at point: simd_float2) -> ImageHit? {
     }
     return nil
 }
+
+/// Same as `hitTestImage(at:)`, but reads the current pointer position for you via
+/// `currentScreenPointerPosition()` -- the convenience most callers want, since the point
+/// conversion (the macOS AppKit y-flip in particular) is easy to forget.
+public func hitTestImage() -> ImageHit? {
+    hitTestImage(at: currentScreenPointerPosition())
+}
