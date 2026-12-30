@@ -197,6 +197,25 @@ struct TextData: Codable {
     var localPoint: ScreenPointData = .center
 }
 
+struct ImageData: Codable {
+    /// Same bare filename `ImageComponent.imageAsset` already holds -- resolved back through
+    /// `setEntityImage`'s own probing, same convention as `TextData.fontAsset`.
+    var imageAsset: String = ""
+    var size: simd_float2 = .init(64, 64)
+    var tint: simd_float4 = .init(1, 1, 1, 1)
+    var uvRect: simd_float4 = .init(0, 0, 1, 1)
+    var screenPoint: ScreenPointData = .topLeft
+    var screenOffset: simd_float2 = .zero
+    var localPoint: ScreenPointData = .center
+    var interactive: Bool = false
+}
+
+struct ButtonData: Codable {
+    var normalTint: simd_float4 = .init(1, 1, 1, 1)
+    var hoverTint: simd_float4 = .init(1, 1, 1, 1)
+    var pressedTint: simd_float4 = .init(1, 1, 1, 1)
+}
+
 struct EnvironmentData: Codable {
     var applyIBL: Bool? = nil
     var renderEnvironment: Bool? = nil
@@ -366,6 +385,10 @@ struct EntityData: Codable {
     var hasStreamingComponent: Bool?
     var hasTextComponent: Bool? = nil
     var textData: TextData? = nil
+    var hasImageComponent: Bool? = nil
+    var imageData: ImageData? = nil
+    var hasButtonComponent: Bool? = nil
+    var buttonData: ButtonData? = nil
     var pickParticipation: Bool? = nil
     var pickHitRepresentationMode: Int? = nil
 
@@ -700,6 +723,38 @@ private func applyDeserializedText(entityId: EntityID, entityData: EntityData) {
     } else {
         setTextLocalPoint(entityId: entityId, screenPoint(from: textData.localPoint))
     }
+}
+
+private func applyDeserializedImage(entityId: EntityID, entityData: EntityData) {
+    guard entityData.hasImageComponent == true, let imageData = entityData.imageData else { return }
+
+    if entityData.hasButtonComponent == true, let buttonData = entityData.buttonData {
+        setEntityButton(
+            entityId: entityId,
+            imageAsset: imageData.imageAsset,
+            size: imageData.size,
+            normalTint: buttonData.normalTint,
+            hoverTint: buttonData.hoverTint,
+            pressedTint: buttonData.pressedTint
+        )
+    } else {
+        setEntityImage(
+            entityId: entityId,
+            imageAsset: imageData.imageAsset,
+            size: imageData.size,
+            tint: imageData.tint,
+            interactive: imageData.interactive
+        )
+    }
+
+    updateImageUVRect(entityId: entityId, uvRect: imageData.uvRect)
+
+    setImageScreenPoint(
+        entityId: entityId,
+        screenPoint: screenPoint(from: imageData.screenPoint),
+        offset: imageData.screenOffset,
+        localPoint: screenPoint(from: imageData.localPoint)
+    )
 }
 
 private func screenPoint(from data: ScreenPointData) -> ScreenPoint {
@@ -1129,6 +1184,31 @@ public func serializeScene() -> SceneData {
                 screenPoint: screenPointData(from: textComponent.screenPoint),
                 screenOffset: textComponent.screenOffset,
                 localPoint: screenPointData(from: textComponent.localPoint)
+            )
+        }
+
+        // Image properties
+        if let imageComponent = scene.get(component: ImageComponent.self, for: entityId) {
+            entityData.hasImageComponent = true
+            entityData.imageData = ImageData(
+                imageAsset: imageComponent.imageAsset,
+                size: imageComponent.size,
+                tint: imageComponent.tint,
+                uvRect: imageComponent.uvRect,
+                screenPoint: screenPointData(from: imageComponent.screenPoint),
+                screenOffset: imageComponent.screenOffset,
+                localPoint: screenPointData(from: imageComponent.localPoint),
+                interactive: imageComponent.interactive
+            )
+        }
+
+        // Button properties (layered onto an interactive ImageComponent)
+        if let buttonComponent = scene.get(component: ButtonComponent.self, for: entityId) {
+            entityData.hasButtonComponent = true
+            entityData.buttonData = ButtonData(
+                normalTint: buttonComponent.normalTint,
+                hoverTint: buttonComponent.hoverTint,
+                pressedTint: buttonComponent.pressedTint
             )
         }
 
@@ -2308,6 +2388,7 @@ public func deserializeScene(
             }
 
             applyDeserializedText(entityId: entityId, entityData: sceneDataEntity)
+            applyDeserializedImage(entityId: entityId, entityData: sceneDataEntity)
 
             if let gaussianData = sceneDataEntity.gaussianData {
                 // Progressive/streaming sources register synchronously inline here, same as
