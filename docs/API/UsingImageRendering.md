@@ -35,7 +35,8 @@ public func setEntityImage(
     imageAsset: String,
     withExtension: String? = nil,
     size: simd_float2 = .init(64, 64),
-    tint: simd_float4 = .init(1, 1, 1, 1)
+    tint: simd_float4 = .init(1, 1, 1, 1),
+    interactive: Bool = false
 )
 ```
 
@@ -76,6 +77,47 @@ There's no world-space placement mode for images in v1 — if you need a 3D-plac
 ### XR Note
 
 Screen-space images are **not supported under XR stereo rendering** — there is no single "screen" a pixel position can mean something on once rendering splits per eye. Image entities are silently skipped while stereo rendering is active.
+
+---
+
+## Hit-Testing
+
+Images don't intercept clicks/taps by default — pass `interactive: true` (or call `setImageInteractive`) to opt an image into being a hit-test target:
+
+```swift
+setEntityImage(entityId: button, imageAsset: "button", size: simd_float2(128, 48), interactive: true)
+// or, after the fact:
+setImageInteractive(entityId: button, true)
+```
+
+`hitTestImage(at:)` returns the first interactive image entity whose rect contains a point, or `nil`:
+
+```swift
+public func hitTestImage(at point: simd_float2) -> ImageHit?
+```
+
+Like the rest of the input system, this is a plain function you poll each frame — there's no callback/delegate. Combine it with your own press-edge tracking the same way 3D picking already works in this engine:
+
+```swift
+var wasLeftMousePressed = false
+
+func handleInput() {
+    let input = InputSystem.shared
+    if input.keyState.leftMousePressed, !wasLeftMousePressed {
+        let point = simd_float2(input.mouseX, renderInfo.viewPort.y - input.mouseY)
+        if let hit = hitTestImage(at: point) {
+            // hit.entityId was clicked
+        }
+    }
+    wasLeftMousePressed = input.keyState.leftMousePressed
+}
+```
+
+`point` must be in the same top-left-origin, y-down pixel space as `renderInfo.viewPort` and the image rects themselves:
+- **macOS**: `InputSystem.shared.mouseX/mouseY` is AppKit's bottom-left-origin, y-up — flip the y axis as shown above.
+- **iOS**: `getIOSTouchState().tapX/tapY` is already top-left-origin, y-down — pass it through unchanged.
+
+**No z-order in v1.** Images have no paint-order/z-index concept, so if more than one interactive image's rect contains the point, which one `hitTestImage` returns is unspecified. In practice this only matters for overlapping interactive elements — keep those non-overlapping, or treat it as a future enhancement (same spirit as the deferred sprite-sheet/atlas feature above).
 
 ---
 

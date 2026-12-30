@@ -21,7 +21,8 @@ public func setEntityImage(
     imageAsset: String,
     withExtension: String? = nil,
     size: simd_float2 = .init(64, 64),
-    tint: simd_float4 = .init(1, 1, 1, 1)
+    tint: simd_float4 = .init(1, 1, 1, 1),
+    interactive: Bool = false
 ) {
     registerComponent(entityId: entityId, componentType: ImageComponent.self)
     guard let imageComponent = scene.get(component: ImageComponent.self, for: entityId) else {
@@ -38,6 +39,7 @@ public func setEntityImage(
     imageComponent.imageAsset = filename
     imageComponent.size = size
     imageComponent.tint = tint
+    imageComponent.interactive = interactive
     imageComponent.image = ImageAssetLoader.load(url: imageURL, device: renderInfo.device)
 }
 
@@ -81,6 +83,25 @@ public func updateImageUVRect(entityId: EntityID, uvRect: simd_float4) {
         return
     }
     imageComponent.uvRect = uvRect
+}
+
+/// Sets whether `hitTestImage(at:)` should consider this image a click/tap target. Defaults
+/// to false from `setEntityImage` -- decorative/background images don't swallow clicks meant
+/// for an overlapping interactive element.
+public func setImageInteractive(entityId: EntityID, _ interactive: Bool) {
+    guard let imageComponent = scene.get(component: ImageComponent.self, for: entityId) else {
+        handleError(.noImageComponent, entityId)
+        return
+    }
+    imageComponent.interactive = interactive
+}
+
+public func getImageInteractive(entityId: EntityID) -> Bool {
+    guard let imageComponent = scene.get(component: ImageComponent.self, for: entityId) else {
+        handleError(.noImageComponent, entityId)
+        return false
+    }
+    return imageComponent.interactive
 }
 
 /// Pins the entity's image at a fixed anchor point on screen, offset by a pixel amount

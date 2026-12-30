@@ -883,7 +883,23 @@ public class ImageComponent: Component {
     /// independent, same convention as TextComponent.screenOffset.
     public var screenOffset: simd_float2 = .zero
 
+    /// Opt-in for `hitTestImage(at:)` to consider this image a click/tap target. Defaults to
+    /// false: with no z-order between images (queryEntities has no stable paint order), a
+    /// decorative/background image would otherwise be an equally-valid arbitrary hit as a real
+    /// button occupying the same screen region. Only images a dev explicitly marks interactive
+    /// are ever hit-test candidates.
+    public var interactive: Bool = false
+
     public required init() {}
+
+    /// The quad's top-left corner (resolved from screenAnchor + screenOffset) and its size, in
+    /// the same top-left-origin/y-down viewport pixel space as renderInfo.viewPort -- the single
+    /// source of truth both the render pass and hitTestImage(at:) read, so they can't drift
+    /// apart on what "the rect" means.
+    var resolvedScreenRect: (origin: simd_float2, size: simd_float2) {
+        let anchorPixelPosition = screenAnchor.normalizedPoint * renderInfo.viewPort
+        return (anchorPixelPosition + screenOffset, size)
+    }
 }
 
 public class ScenegraphComponent: Component {

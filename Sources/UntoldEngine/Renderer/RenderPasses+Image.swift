@@ -40,10 +40,10 @@ public extension RenderPasses {
                   let texture = imageComponent.image?.texture
             else { continue }
 
-            let anchorPixelPosition = imageComponent.screenAnchor.normalizedPoint * renderInfo.viewPort
+            let rect = imageComponent.resolvedScreenRect
             draws.append(ImageDraw(
-                screenPosition: anchorPixelPosition + imageComponent.screenOffset,
-                size: imageComponent.size,
+                screenPosition: rect.origin,
+                size: rect.size,
                 uvRect: imageComponent.uvRect,
                 tint: imageComponent.tint,
                 texture: texture
