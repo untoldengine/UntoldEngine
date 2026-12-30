@@ -22,17 +22,18 @@ Requirements:
       and set ASTCENC_BIN=/full/path/to/astcenc
 
 Usage (single file):
-    python scripts/texbake.py --input textures/wall_basecolor.png --slot base_color
+    python scripts/texbake.py --input textures/wall_basecolor.png --output textures/ --slot base_color
 
 Usage (single file, auto-detect slot from filename):
-    python scripts/texbake.py --input textures/wall_normal.png
+    python scripts/texbake.py --input textures/wall_normal.png --output textures/
 
 Usage (batch directory, auto-detect slots):
     python scripts/texbake.py --dir build/textures/
 
 Options:
     --input PATH       Source image file (PNG, JPEG, TGA)
-    --output PATH      Output .utex path (default: same location as input, .utex extension)
+    --output PATH      Destination directory for the baked .utex (required with --input;
+                       filename is derived from --input)
     --slot SLOT        Texture slot. One of:
                            base_color, emissive, normal, roughness, metallic,
                            occlusion, orm, opacity, data, lut
@@ -1185,7 +1186,11 @@ def main(argv: list[str] | None = None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--input", type=Path, help="Source image (PNG, JPEG, TGA)")
-    parser.add_argument("--output", type=Path, help="Output .utex path (default: beside input)")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        help="Destination directory for the baked .utex (required with --input; filename is derived from --input)",
+    )
     parser.add_argument(
         "--slot",
         choices=list(_SLOT_CONFIG.keys()),
@@ -1278,8 +1283,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: input file not found: {args.input}", file=sys.stderr)
         return 1
 
+    if args.output is None:
+        print("error: --output is required with --input (destination directory for the baked .utex)", file=sys.stderr)
+        return 1
+
     slot = args.slot or detect_slot(args.input)
-    output = args.output or args.input.with_suffix(".utex")
+    args.output.mkdir(parents=True, exist_ok=True)
+    output = args.output / args.input.with_suffix(".utex").name
 
     print(f"Baking  {args.input.name}")
     print(f"Slot    {slot}")

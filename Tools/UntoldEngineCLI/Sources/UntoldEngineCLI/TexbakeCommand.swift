@@ -20,7 +20,7 @@ struct TexbakeCommand: ParsableCommand {
         files, or patches .untold texture references after baking.
 
         Examples:
-          untoldengine texbake --input Textures/wall_normal.png
+          untoldengine texbake --input Textures/wall_normal.png --output Textures
           untoldengine texbake --dir Textures
           untoldengine texbake --patch-refs model.untold
         """
@@ -29,7 +29,7 @@ struct TexbakeCommand: ParsableCommand {
     @Option(name: .long, help: "Source PNG, JPEG, TGA, or BMP image")
     var input: String?
 
-    @Option(name: .long, help: "Destination .utex path (defaults beside the input)")
+    @Option(name: .long, help: "Destination directory for the baked .utex (required with --input; filename is derived from --input)")
     var output: String?
 
     @Option(name: .long, help: "Texture slot override")
@@ -54,6 +54,9 @@ struct TexbakeCommand: ParsableCommand {
         let selectedModes = [input != nil, dir != nil, patchRefs != nil].filter { $0 }.count
         guard selectedModes == 1 else {
             throw ValidationError("Use only one of --input, --dir, or --patch-refs at a time.")
+        }
+        if input != nil, output == nil {
+            throw ValidationError("Provide --output (destination directory) when using --input.")
         }
 
         var arguments = try [resolveTexbakeScript().path]
