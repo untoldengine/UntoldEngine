@@ -15,7 +15,7 @@ import simd
 /// `untoldengine texbake`: a `.utex` file, resolved the same way other engine assets are).
 ///
 /// The image is a screen-space HUD element by default, anchored to the top-left of the
-/// viewport at `screenOffset` zero -- use `setImageScreenAnchor` to change that.
+/// viewport at `screenOffset` zero -- use `setImageScreenPoint` to change that.
 public func setEntityImage(
     entityId: EntityID,
     imageAsset: String,
@@ -104,17 +104,37 @@ public func getImageInteractive(entityId: EntityID) -> Bool {
     return imageComponent.interactive
 }
 
-/// Pins the entity's image at a fixed anchor point on screen, offset by a pixel amount
-/// (y-down) from that anchor, same convention as `setEntityTextScreenPosition`. Not
+/// Pins the entity's image at a fixed reference point on screen, offset by a pixel amount
+/// (y-down) from that point, same convention as `setEntityTextScreenPosition`. Not
 /// supported in XR stereo rendering; the image render pass silently skips all entities
 /// while renderInfo.isXRStereoMode is true.
-public func setImageScreenAnchor(
-    entityId: EntityID, anchor: TextScreenAnchor = .topLeft, offset: simd_float2 = .zero
+public func setImageScreenPoint(
+    entityId: EntityID, screenPoint: ScreenPoint = .topLeft, offset: simd_float2 = .zero, localPoint: ScreenPoint = .center
 ) {
     guard let imageComponent = scene.get(component: ImageComponent.self, for: entityId) else {
         handleError(.noImageComponent, entityId)
         return
     }
-    imageComponent.screenAnchor = anchor
+    imageComponent.screenPoint = screenPoint
     imageComponent.screenOffset = offset
+    imageComponent.localPoint = localPoint
+}
+
+/// Sets which point of the image's own rect aligns to its resolved screenPoint -- e.g.
+/// `screenPoint: .center` + `localPoint: .center` truly centers the image. Independent of
+/// `setImageScreenPoint`'s screenPoint/offset, for changing localPoint alone.
+public func setImageLocalPoint(entityId: EntityID, _ localPoint: ScreenPoint) {
+    guard let imageComponent = scene.get(component: ImageComponent.self, for: entityId) else {
+        handleError(.noImageComponent, entityId)
+        return
+    }
+    imageComponent.localPoint = localPoint
+}
+
+public func getImageLocalPoint(entityId: EntityID) -> ScreenPoint {
+    guard let imageComponent = scene.get(component: ImageComponent.self, for: entityId) else {
+        handleError(.noImageComponent, entityId)
+        return .center
+    }
+    return imageComponent.localPoint
 }

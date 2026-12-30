@@ -85,13 +85,34 @@ public func updateTextSize(entityId: EntityID, size: Float) {
 /// rendering (no single screen to pin to); the text render pass silently skips .screenSpace
 /// entities while renderInfo.isXRStereoMode is true.
 public func setEntityTextScreenPosition(
-    entityId: EntityID, anchor: TextScreenAnchor = .topLeft, offset: simd_float2 = .zero
+    entityId: EntityID, screenPoint: ScreenPoint = .topLeft, offset: simd_float2 = .zero, localPoint: ScreenPoint = .center
 ) {
     guard let textComponent = scene.get(component: TextComponent.self, for: entityId) else {
         handleError(.noTextComponent, entityId)
         return
     }
     textComponent.placementMode = .screenSpace
-    textComponent.screenAnchor = anchor
+    textComponent.screenPoint = screenPoint
     textComponent.screenOffset = offset
+    textComponent.localPoint = localPoint
+}
+
+/// Sets which point of the label's own bounding box (total advance width x ascent+descent)
+/// aligns to its screenPoint/entity position -- e.g. `screenPoint: .center` + `localPoint:
+/// .center` truly centers the label. Applies in both placement modes; use this directly for
+/// world-space text, which never calls `setEntityTextScreenPosition`.
+public func setTextLocalPoint(entityId: EntityID, _ localPoint: ScreenPoint) {
+    guard let textComponent = scene.get(component: TextComponent.self, for: entityId) else {
+        handleError(.noTextComponent, entityId)
+        return
+    }
+    textComponent.localPoint = localPoint
+}
+
+public func getTextLocalPoint(entityId: EntityID) -> ScreenPoint {
+    guard let textComponent = scene.get(component: TextComponent.self, for: entityId) else {
+        handleError(.noTextComponent, entityId)
+        return .center
+    }
+    return textComponent.localPoint
 }

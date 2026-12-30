@@ -2,7 +2,7 @@
 
 Text is rendered from a signed-distance-field (SDF) glyph atlas baked offline from a font, then drawn as an `EntityID`-keyed `Text` component — a text entity behaves like any other entity (transform, parenting, scene-graph placement) and can be placed as a 3D world-space label or a fixed-position screen-space HUD element.
 
-v1 scope: static/dynamic Latin-text labels. Not supported yet: full internationalization/complex script shaping, rich-text markup, animated text effects, text alignment/centering, or multi-line wrapping.
+v1 scope: static/dynamic Latin-text labels. Not supported yet: full internationalization/complex script shaping, rich-text markup, animated text effects, or multi-line wrapping.
 
 ---
 
@@ -74,21 +74,36 @@ Each update function is a no-op (with a logged error) if the entity has no `Text
 
 By default a text entity billboards in **world space**: it faces the camera every frame, anchored at the entity's own world-space position (`translateTo`/`setParent` etc. all apply normally), with characters laid out left to right in that billboard plane.
 
-Pin a label to a fixed anchor point on screen instead — a HUD/UI element unaffected by camera movement — with:
+Pin a label to a fixed point on screen instead — a HUD/UI element unaffected by camera movement — with:
 
 ```swift
-setEntityTextScreenPosition(entityId: label, anchor: .topLeft, offset: simd_float2(40, 60))
+setEntityTextScreenPosition(entityId: label, screenPoint: .topLeft, offset: simd_float2(40, 60))
 ```
 
-This switches the entity's placement to **screen space** and anchors the text's baseline at a pixel offset (top-left origin, y-down — the same convention as the engine's `viewPort`) from one of nine standard viewport anchor points (`.topLeft`, `.topCenter`, `.topRight`, `.centerLeft`, `.center`, `.centerRight`, `.bottomLeft`, `.bottomCenter`, `.bottomRight`). Anchoring keeps placement resolution/aspect-independent: a label anchored `.bottomRight` with offset `(-20, -20)` stays 20px from that corner on any screen size, where a raw absolute pixel position would land in a very different relative spot on a phone vs. a Mac window. Screen-space text ignores the entity's world transform and needs no active camera at all.
+This switches the entity's placement to **screen space** and positions the text at a pixel offset (top-left origin, y-down — the same convention as the engine's `viewPort`) from one of nine standard viewport reference points (`.topLeft`, `.topCenter`, `.topRight`, `.centerLeft`, `.center`, `.centerRight`, `.bottomLeft`, `.bottomCenter`, `.bottomRight`). Anchoring keeps placement resolution/aspect-independent: a label pinned to `.bottomRight` stays inset from that corner by the same proportion on any screen size, where a raw absolute pixel position would land in a very different relative spot on a phone vs. a Mac window. Screen-space text ignores the entity's world transform and needs no active camera at all.
 
 ```swift
 public func setEntityTextScreenPosition(
-    entityId: EntityID, anchor: TextScreenAnchor = .topLeft, offset: simd_float2 = .zero
+    entityId: EntityID, screenPoint: ScreenPoint = .topLeft, offset: simd_float2 = .zero, localPoint: ScreenPoint = .center
 )
 ```
 
-There's no alignment/centering helper in v1 — `offset` is always applied to the left edge of the first glyph's baseline.
+### screenPoint and localPoint
+
+`screenPoint` says where on the *viewport* the reference point is; `localPoint` says which point *of the label's own bounding box* (total advance width x font ascent+descent) lands on that reference point — the two are independent. (Other engines call this same two-part model "anchor + pivot" (Unity) or "anchor + alignment" (Unreal) — we use more literal names here since those terms also collide confusingly with Apple's own `CALayer.anchorPoint`, which actually means what this engine calls `localPoint`.) The default `localPoint: .center` matches Unity's `RectTransform` default pivot, so a label centers on its screen point unless you say otherwise.
+
+Pairing a matching screenPoint+localPoint is the common case — it's what keeps a label flush against whichever point you pinned it to, instead of overflowing past the screen edge. `.center`/`.center` is the default, so it needs no explicit `localPoint`:
+
+```swift
+// Truly centered on screen -- localPoint defaults to .center, matching screenPoint.
+setEntityTextScreenPosition(entityId: label, screenPoint: .center)
+
+// Flush in the bottom-right corner, 20px inset -- stays fully on screen. localPoint must be
+// overridden here since the default (.center) would still center the label on that point.
+setEntityTextScreenPosition(entityId: label, screenPoint: .bottomRight, offset: simd_float2(-20, -20), localPoint: .bottomRight)
+```
+
+`localPoint` is **not** screen-space-only, unlike `screenPoint`/`offset` — it also applies to world-space billboarded text, shifting the billboard the same way relative to the entity's position. Set it independently with `setTextLocalPoint(entityId:_:)` / `getTextLocalPoint(entityId:)`, which world-space text needs since it never calls `setEntityTextScreenPosition`.
 
 ### XR Note
 

@@ -41,7 +41,7 @@ final class ImageHitTestSystemTests: XCTestCase {
     /// only reads placement/size/interactive fields, never the backing texture.
     @discardableResult
     private func makeImage(
-        anchor: TextScreenAnchor = .topLeft,
+        screenPoint: ScreenPoint = .topLeft,
         offset: simd_float2 = .zero,
         size: simd_float2 = .init(100, 50),
         interactive: Bool = false
@@ -49,26 +49,30 @@ final class ImageHitTestSystemTests: XCTestCase {
         let entityId = createEntity()
         registerComponent(entityId: entityId, componentType: ImageComponent.self)
         let component = scene.get(component: ImageComponent.self, for: entityId)!
-        component.screenAnchor = anchor
+        component.screenPoint = screenPoint
         component.screenOffset = offset
         component.size = size
         component.interactive = interactive
+        // Pinned explicitly: ImageComponent.localPoint now defaults to .center (matching
+        // Unity), but these tests' rect math is written assuming screenPoint is the content's
+        // own top-left corner.
+        component.localPoint = .topLeft
         return entityId
     }
 
     func testPointInsideInteractiveImageRectHits() {
-        let entityId = makeImage(anchor: .topLeft, offset: .zero, size: .init(100, 50), interactive: true)
+        let entityId = makeImage(screenPoint: .topLeft, offset: .zero, size: .init(100, 50), interactive: true)
         let hit = hitTestImage(at: simd_float2(50, 25))
         XCTAssertEqual(hit?.entityId, entityId)
     }
 
     func testPointOutsideInteractiveImageRectMisses() {
-        makeImage(anchor: .topLeft, offset: .zero, size: .init(100, 50), interactive: true)
+        makeImage(screenPoint: .topLeft, offset: .zero, size: .init(100, 50), interactive: true)
         XCTAssertNil(hitTestImage(at: simd_float2(200, 200)))
     }
 
     func testNonInteractiveImageNeverHitsEvenInsideItsRect() {
-        makeImage(anchor: .topLeft, offset: .zero, size: .init(100, 50), interactive: false)
+        makeImage(screenPoint: .topLeft, offset: .zero, size: .init(100, 50), interactive: false)
         XCTAssertNil(hitTestImage(at: simd_float2(50, 25)))
     }
 
@@ -79,15 +83,15 @@ final class ImageHitTestSystemTests: XCTestCase {
     }
 
     func testXRStereoModeAlwaysMissesRegardlessOfPoint() {
-        let entityId = makeImage(anchor: .topLeft, offset: .zero, size: .init(100, 50), interactive: true)
+        let entityId = makeImage(screenPoint: .topLeft, offset: .zero, size: .init(100, 50), interactive: true)
         renderInfo.isXRStereoMode = true
         XCTAssertNil(hitTestImage(at: simd_float2(50, 25)))
         _ = entityId
     }
 
     func testTwoNonOverlappingInteractiveImagesEachResolveToTheirOwnEntity() {
-        let left = makeImage(anchor: .topLeft, offset: .zero, size: .init(100, 50), interactive: true)
-        let right = makeImage(anchor: .topRight, offset: simd_float2(-100, 0), size: .init(100, 50), interactive: true)
+        let left = makeImage(screenPoint: .topLeft, offset: .zero, size: .init(100, 50), interactive: true)
+        let right = makeImage(screenPoint: .topRight, offset: simd_float2(-100, 0), size: .init(100, 50), interactive: true)
 
         XCTAssertEqual(hitTestImage(at: simd_float2(50, 25))?.entityId, left)
         XCTAssertEqual(hitTestImage(at: simd_float2(950, 25))?.entityId, right)
