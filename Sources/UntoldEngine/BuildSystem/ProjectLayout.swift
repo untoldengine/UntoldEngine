@@ -45,7 +45,7 @@ import Foundation
         /// `createGameDataDirectories` and `clearGameDataDirectory` can't drift
         /// from each other, or from what `bundleGameData` actually writes into.
         public static let gameDataCategories = [
-            "Scenes", "Scripts", "Models", "StreamModels", "Animations", "Gaussians", "Textures", "Shaders", "LUT", "Fonts",
+            "Scenes", "Scripts", "Models", "StreamModels", "Animations", "Gaussians", "Textures", "Shaders", "LUT", "Fonts", "Images",
         ]
 
         public var gameDataDirectory: URL {

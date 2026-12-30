@@ -820,6 +820,14 @@ typedef enum{
 }TextScreenPassBufferIndices;
 
 typedef enum{
+    imagePassSizeIndex = 0, // float2, pixel width/height of the quad
+    imagePassUVRectIndex,   // float4, normalized sub-region of the texture (xy = origin, zw = size)
+    imagePassTintIndex,     // float4, straight-alpha RGBA tint multiplied onto the sample
+    imagePassAnchorIndex,   // float2, pixel coordinates, top-left origin
+    imagePassViewportIndex, // float2, pixels (renderInfo.viewPort)
+}ImagePassBufferIndices;
+
+typedef enum{
     frustumCullingPassPlanesIndex,
     frustumCullingPassVisibilityIndex,
     frustumCullingPassVisibleCountIndex,

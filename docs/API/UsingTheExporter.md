@@ -306,8 +306,11 @@ Bake one texture with an explicit material slot:
 ```bash
 untoldengine texbake \
   --input GameData/Models/robot/Textures/surface_data.png \
+  --output GameData/Models/robot/Textures \
   --slot roughness
 ```
+
+`--output` is a destination directory, not a file path — the `.utex` filename is derived from `--input`.
 
 Patch an exported asset to reference the generated `.utex` files:
 

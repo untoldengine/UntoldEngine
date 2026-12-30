@@ -862,6 +862,61 @@ public class TextComponent: Component {
     public required init() {}
 }
 
+/// A screen-space 2D image/sprite (a HUD element), anchored to a fixed pixel position on the
+/// viewport like TextComponent's .screenSpace mode -- no world-space placement in this v1,
+/// since the only need so far is UI, not 3D-scene decals/billboards.
+public class ImageComponent: Component {
+    public var imageAsset: String = ""
+    public var image: ImageAsset?
+
+    /// Pixel width/height of the quad.
+    public var size: simd_float2 = .init(64, 64)
+    /// Straight-alpha RGBA multiplier applied on top of the sampled texture.
+    public var tint: simd_float4 = .init(1, 1, 1, 1)
+    /// Normalized sub-region of the texture to sample (xy = origin, zw = size), reserved for a
+    /// future sprite-sheet/atlas feature -- unused (full `(0,0,1,1)`) by anything built so far.
+    public var uvRect: simd_float4 = .init(0, 0, 1, 1)
+
+    /// Which of the nine standard viewport points `screenOffset` is measured from.
+    public var screenAnchor: TextScreenAnchor = .topLeft
+    /// Pixel offset, y-down, from `screenAnchor`'s resolved position. Resolution/aspect
+    /// independent, same convention as TextComponent.screenOffset.
+    public var screenOffset: simd_float2 = .zero
+
+    /// Opt-in for `hitTestImage(at:)` to consider this image a click/tap target. Defaults to
+    /// false: with no z-order between images (queryEntities has no stable paint order), a
+    /// decorative/background image would otherwise be an equally-valid arbitrary hit as a real
+    /// button occupying the same screen region. Only images a dev explicitly marks interactive
+    /// are ever hit-test candidates.
+    public var interactive: Bool = false
+
+    public required init() {}
+
+    /// The quad's top-left corner (resolved from screenAnchor + screenOffset) and its size, in
+    /// the same top-left-origin/y-down viewport pixel space as renderInfo.viewPort -- the single
+    /// source of truth both the render pass and hitTestImage(at:) read, so they can't drift
+    /// apart on what "the rect" means.
+    var resolvedScreenRect: (origin: simd_float2, size: simd_float2) {
+        let anchorPixelPosition = screenAnchor.normalizedPoint * renderInfo.viewPort
+        return (anchorPixelPosition + screenOffset, size)
+    }
+}
+
+/// Layered onto an entity that already has an interactive ImageComponent (see
+/// `setEntityButton`), giving it per-state tint feedback that `updateButtons(at:isPressed:)`
+/// applies each frame -- hover and press are purely visual here; the click itself is just the
+/// existing image hit-test's entity, reported back by `updateButtons`.
+public class ButtonComponent: Component {
+    /// Applied when the button is neither hovered nor pressed.
+    public var normalTint: simd_float4 = .init(1, 1, 1, 1)
+    /// Applied while the pointer is over the button but not pressed.
+    public var hoverTint: simd_float4 = .init(1, 1, 1, 1)
+    /// Applied while the pointer is over the button and pressed.
+    public var pressedTint: simd_float4 = .init(1, 1, 1, 1)
+
+    public required init() {}
+}
+
 public class ScenegraphComponent: Component {
     var parent: EntityID = .invalid
     var level: Int = 0 // level 0 means no parent

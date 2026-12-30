@@ -120,13 +120,29 @@ public extension InputSystem {
 
         // MARK: - Mouse Button Handlers
 
+        /// `NSEvent.locationInWindow` is in window points; `renderInfo.viewPort` (and every
+        /// screen-space rect built from it, e.g. image hit-testing) is in the drawable's
+        /// physical backing pixels. On any Retina/HiDPI display those differ by the window's
+        /// backing scale factor -- without this, mouseX/mouseY silently read roughly half the
+        /// magnitude screen-space code expects, so a hit-test against anything not pinned at
+        /// the exact top-left corner would always miss. `event.window` is a synchronous,
+        /// non-mutating ObjC-bridged property read, safe from this nonisolated context (the
+        /// handler is always invoked on the main thread by AppKit's event monitor) -- wrapping
+        /// it in `MainActor.assumeIsolated` would require capturing `event` itself across an
+        /// isolation boundary, which the compiler can't prove safe here since the caller
+        /// (the NSEvent local monitor closure) still uses `event` afterward (`return event`).
+        private func backingScale(for event: NSEvent) -> Float {
+            Float(event.window?.backingScaleFactor ?? 1.0)
+        }
+
         private func handleLeftMouseDown(_ event: NSEvent) {
             keyState.leftMousePressed = true
             mouseActive = true
 
             let location = event.locationInWindow
-            lastMouseX = Float(location.x)
-            lastMouseY = Float(location.y)
+            let scale = backingScale(for: event)
+            lastMouseX = Float(location.x) * scale
+            lastMouseY = Float(location.y) * scale
             mouseX = lastMouseX
             mouseY = lastMouseY
         }
@@ -143,8 +159,9 @@ public extension InputSystem {
             mouseActive = true
 
             let location = event.locationInWindow
-            lastMouseX = Float(location.x)
-            lastMouseY = Float(location.y)
+            let scale = backingScale(for: event)
+            lastMouseX = Float(location.x) * scale
+            lastMouseY = Float(location.y) * scale
             mouseX = lastMouseX
             mouseY = lastMouseY
         }
@@ -172,10 +189,11 @@ public extension InputSystem {
 
         private func handleMouseMoved(_ event: NSEvent) {
             let location = event.locationInWindow
+            let scale = backingScale(for: event)
             lastMouseX = mouseX
             lastMouseY = mouseY
-            mouseX = Float(location.x)
-            mouseY = Float(location.y)
+            mouseX = Float(location.x) * scale
+            mouseY = Float(location.y) * scale
 
             mouseDeltaX = mouseX - lastMouseX
             mouseDeltaY = mouseY - lastMouseY
@@ -183,15 +201,17 @@ public extension InputSystem {
 
         private func handleMouseDragged(_ event: NSEvent) {
             let location = event.locationInWindow
+            let scale = backingScale(for: event)
             lastMouseX = mouseX
             lastMouseY = mouseY
-            mouseX = Float(location.x)
-            mouseY = Float(location.y)
+            mouseX = Float(location.x) * scale
+            mouseY = Float(location.y) * scale
 
             // event.deltaX/Y gives device-independent per-event movement, avoiding
-            // the large position jumps that trackpad fast-swipes produce.
-            mouseDeltaX = Float(event.deltaX)
-            mouseDeltaY = Float(event.deltaY)
+            // the large position jumps that trackpad fast-swipes produce; scaled to match
+            // the same backing-pixel space as mouseX/mouseY above.
+            mouseDeltaX = Float(event.deltaX) * scale
+            mouseDeltaY = Float(event.deltaY) * scale
         }
 
         private func handleScrollWheel(_ event: NSEvent) {

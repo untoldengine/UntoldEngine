@@ -1786,6 +1786,12 @@ func createTextVertexDescriptor() -> MTLVertexDescriptor {
     MTLVertexDescriptor()
 }
 
+/// vertexImageScreenShader has no [[stage_in]]; the sprite quad is procedural (vertex_id)
+/// with its data read from constant buffers, so this descriptor is empty.
+func createImageVertexDescriptor() -> MTLVertexDescriptor {
+    MTLVertexDescriptor()
+}
+
 func createEnvironmentVertexDescriptor() -> MTLVertexDescriptor {
     // tell the gpu how data is organized
     let vertexDescriptor = MTLVertexDescriptor()

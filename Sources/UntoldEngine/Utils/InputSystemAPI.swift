@@ -105,6 +105,26 @@ public func getIOSTouchState() -> IOSTouchState {
     InputSystem.shared.iosTouchState
 }
 
+/// The current pointer position already converted to the top-left-origin, y-down pixel space
+/// `renderInfo.viewPort`/screen-space rects use -- the single place this platform difference is
+/// handled, so callers (hitTestImage, updateButtons) never have to remember it themselves.
+///
+/// macOS mouse coordinates (`InputSystem.shared.mouseX/mouseY`) are AppKit's bottom-left-origin,
+/// y-up; this flips them. iOS touch coordinates (`getIOSTouchState().tapX/tapY`) already match
+/// and are passed through unchanged. Always `.zero` on other platforms (XR screen-space hit
+/// testing is a no-op there already, via `renderInfo.isXRStereoMode`).
+public func currentScreenPointerPosition() -> simd_float2 {
+    #if os(macOS)
+        let input = InputSystem.shared
+        return simd_float2(input.mouseX, renderInfo.viewPort.y - input.mouseY)
+    #elseif os(iOS)
+        let touch = getIOSTouchState()
+        return simd_float2(touch.tapX, touch.tapY)
+    #else
+        return .zero
+    #endif
+}
+
 // MARK: - Spatial Manipulation Config (visionOS)
 
 #if os(visionOS)

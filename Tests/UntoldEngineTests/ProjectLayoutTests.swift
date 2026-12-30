@@ -122,7 +122,7 @@ final class ProjectLayoutTests: XCTestCase {
     func testGameDataCategoriesMatchesWhatBuildSystemCreates() {
         XCTAssertEqual(
             ProjectLayout.gameDataCategories,
-            ["Scenes", "Scripts", "Models", "StreamModels", "Animations", "Gaussians", "Textures", "Shaders", "LUT", "Fonts"]
+            ["Scenes", "Scripts", "Models", "StreamModels", "Animations", "Gaussians", "Textures", "Shaders", "LUT", "Fonts", "Images"]
         )
     }
 }

@@ -57,7 +57,7 @@ final class UpdateXRRenderingSystemTest: BaseRenderSetup {
         XCTAssertNotNil(graph["outputTransform"], "Output transform pass should exist")
 
         // Verify the final pass ID is correct
-        XCTAssertEqual(finalPassID, "outputTransform", "Final pass ID should be outputTransform")
+        XCTAssertEqual(finalPassID, "image", "Final pass ID should be image")
 
         // Verify the shadow chain (headed by the deformation pass) depends on environment in full immersion
         XCTAssertEqual(graph["deformation"]?.dependencies, ["environment"],
@@ -67,9 +67,9 @@ final class UpdateXRRenderingSystemTest: BaseRenderSetup {
         let sortedPasses = try topologicalSortGraph(graph: graph)
         XCTAssertTrue(sortedPasses.count > 0, "Sorted passes should not be empty")
 
-        // Verify outputTransform is the last pass
-        XCTAssertEqual(sortedPasses.last?.id, "outputTransform",
-                       "outputTransform should be the last pass in the sorted order")
+        // Verify image is the last pass
+        XCTAssertEqual(sortedPasses.last?.id, "image",
+                       "image should be the last pass in the sorted order")
 
         // Verify environment comes before composite in the sorted order
         let order = sortedPasses.map(\.id)
@@ -129,7 +129,7 @@ final class UpdateXRRenderingSystemTest: BaseRenderSetup {
         XCTAssertNotNil(graph["outputTransform"], "Output transform pass should exist")
 
         // Verify the final pass ID is correct
-        XCTAssertEqual(finalPassID, "outputTransform", "Final pass ID should be outputTransform")
+        XCTAssertEqual(finalPassID, "image", "Final pass ID should be image")
 
         // Verify the shadow chain (headed by the deformation pass) has no base pass dependency in passthrough mode
         XCTAssertEqual(graph["deformation"]?.dependencies, [],
@@ -139,9 +139,9 @@ final class UpdateXRRenderingSystemTest: BaseRenderSetup {
         let sortedPasses = try topologicalSortGraph(graph: graph)
         XCTAssertTrue(sortedPasses.count > 0, "Sorted passes should not be empty")
 
-        // Verify outputTransform is the last pass
-        XCTAssertEqual(sortedPasses.last?.id, "outputTransform",
-                       "outputTransform should be the last pass in the sorted order")
+        // Verify image is the last pass
+        XCTAssertEqual(sortedPasses.last?.id, "image",
+                       "image should be the last pass in the sorted order")
     }
 
     func testUpdateXRRenderingSystem_PassthroughHasNoBasePass() throws {
@@ -168,15 +168,15 @@ final class UpdateXRRenderingSystemTest: BaseRenderSetup {
 
         let (graph, finalPassID) = try buildGameModeGraph()
 
-        // Verify final pass is outputTransform
-        XCTAssertEqual(finalPassID, "outputTransform", "buildGameModeGraph should return 'outputTransform' as final pass ID")
+        // Verify final pass is image
+        XCTAssertEqual(finalPassID, "image", "buildGameModeGraph should return 'image' as final pass ID")
 
         // Verify the dependency chain is correct
         let sortedPasses = try topologicalSortGraph(graph: graph)
 
-        // Verify outputTransform is the last pass
-        XCTAssertEqual(sortedPasses.last?.id, "outputTransform",
-                       "outputTransform should be the last pass in topological order")
+        // Verify image is the last pass
+        XCTAssertEqual(sortedPasses.last?.id, "image",
+                       "image should be the last pass in topological order")
     }
 
     func testUpdateXRRenderingSystem_OutputTransformIsLastInTopologicalOrder() throws {
@@ -188,13 +188,13 @@ final class UpdateXRRenderingSystemTest: BaseRenderSetup {
         // Sort the graph
         let sortedPasses = try topologicalSortGraph(graph: graph)
 
-        // Verify outputTransform is the last pass
-        XCTAssertEqual(sortedPasses.last?.id, "outputTransform",
-                       "outputTransform should be the last pass in the render graph")
+        // Verify image is the last pass
+        XCTAssertEqual(sortedPasses.last?.id, "image",
+                       "image should be the last pass in the render graph")
     }
 
     func testUpdateXRRenderingSystem_OutputTransformIsCorrectFinalPassInAllModes() throws {
-        // Test in all immersion modes to ensure outputTransform is the final pass
+        // Test in all immersion modes to ensure image is the final pass
 
         let modes: [(UntoldImmersionMode, String)] = [
             (.none, "none"),
@@ -207,15 +207,15 @@ final class UpdateXRRenderingSystemTest: BaseRenderSetup {
 
             let (graph, finalPassID) = try buildGameModeGraph()
 
-            // Verify outputTransform is the final pass
-            XCTAssertEqual(finalPassID, "outputTransform",
-                           "Final pass should be 'outputTransform' in \(description) mode")
+            // Verify image is the final pass
+            XCTAssertEqual(finalPassID, "image",
+                           "Final pass should be 'image' in \(description) mode")
 
             // Verify topological ordering
             let sortedPasses = try topologicalSortGraph(graph: graph)
 
             XCTAssertEqual(sortedPasses.last?.id, finalPassID,
-                           "outputTransform should be the last pass in \(description) mode")
+                           "image should be the last pass in \(description) mode")
         }
     }
 
@@ -242,7 +242,7 @@ final class UpdateXRRenderingSystemTest: BaseRenderSetup {
 
         XCTAssertTrue(sortedPasses.count > 0, "Should have a valid sorted pass list")
         XCTAssertNotNil(graph["environment"], "Full immersion should have environment pass")
-        XCTAssertEqual(sortedPasses.last?.id, "outputTransform", "outputTransform should be the final pass")
+        XCTAssertEqual(sortedPasses.last?.id, "image", "image should be the final pass")
     }
 
     func testUpdateXRRenderingSystem_FullWorkflowWithPassthrough() throws {
@@ -267,7 +267,7 @@ final class UpdateXRRenderingSystemTest: BaseRenderSetup {
         XCTAssertTrue(sortedPasses.count > 0, "Should have a valid sorted pass list")
         XCTAssertNil(graph["environment"], "Passthrough should not have environment pass")
         XCTAssertNil(graph["grid"], "Passthrough should not have grid pass")
-        XCTAssertEqual(sortedPasses.last?.id, "outputTransform", "outputTransform should be the final pass")
+        XCTAssertEqual(sortedPasses.last?.id, "image", "image should be the final pass")
     }
 
     // MARK: - Helper Methods

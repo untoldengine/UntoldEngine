@@ -307,6 +307,7 @@ let gameModeReservedPassIDs: Set<String> = [
     "smaaNeighborhood",
     "smaaDifference",
     "outputTransform",
+    "image",
 ]
 
 enum BasePassMode {
@@ -621,9 +622,21 @@ private func buildGameModeGraphWithCompilation() throws -> CompiledRenderGraphRe
     )
     builder.addPass(outputPass)
 
+    // Screen-space UI (images, and eventually buttons/hit-testing) renders after final output
+    // so post-processing (bloom/TAA/tonemap/AA) never touches it -- outputTransform is always
+    // the terminal node of the main chain above, regardless of which branch actually presented,
+    // so depending on it here guarantees final pixels are already in the drawable.
+    let afterOutputID = builder.resolveStage(.afterOutput, after: outputPass.id) ?? outputPass.id
+    let imagePass = RenderPass(
+        id: "image",
+        dependencies: [afterOutputID],
+        execute: RenderPasses.imageExecution
+    )
+    builder.addPass(imagePass)
+
     let analysis = try builder.analyzeForCompilation()
     if let compiledGraph = analysis.compiledGraph {
-        return (analysis.scheduledGraph, outputPass.id, compiledGraph)
+        return (analysis.scheduledGraph, imagePass.id, compiledGraph)
     }
 
     let removedExtensionIDs = RenderExtensionRegistry.shared.rejectGraphValidationFailures(

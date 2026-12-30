@@ -87,13 +87,16 @@ untoldengine texbake --patch-refs GameData/Models/dungeon/tile_exports/
 
 ### Single-file bake with slot override
 
-For cases where filename-based slot detection is insufficient, pass `--input` and `--slot` directly:
+For cases where filename-based slot detection is insufficient, pass `--input`, `--output`, and `--slot` directly:
 
 ```bash
 untoldengine texbake \
   --input GameData/Models/robot/Textures/surface_data.png \
+  --output GameData/Models/robot/Textures \
   --slot roughness
 ```
+
+`--output` is a destination directory, not a file path — the `.utex` filename is derived from `--input`.
 
 Available slots: `base_color`, `normal`, `roughness`, `metallic`, `occlusion`, `orm`, `emissive`, `opacity`, `data`.
 
