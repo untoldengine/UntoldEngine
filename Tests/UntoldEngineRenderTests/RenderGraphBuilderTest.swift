@@ -1494,6 +1494,7 @@ final class RenderGraphBuilderTest: BaseRenderSetup {
             .beforeComposite,
             .beforeLook,
             .beforeOutput,
+            .afterOutput,
         ])
     }
 
