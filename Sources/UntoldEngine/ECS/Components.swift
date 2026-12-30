@@ -798,16 +798,19 @@ public enum TextPlacementMode: CaseIterable, Sendable {
     case screenSpace
 }
 
-/// One of the nine standard anchor points on the viewport, expressed as a normalized
-/// (0...1, 0...1) point with a top-left origin -- the base a screen-space text's pixel
-/// offset is measured from, so the same offset lands in the same relative spot on any
-/// resolution/aspect ratio instead of being a raw, resolution-dependent pixel coordinate.
-public enum TextScreenAnchor: CaseIterable, Equatable, Sendable {
+/// One of the nine standard points on a rect, expressed as a normalized (0...1, 0...1) point
+/// with a top-left origin. Reused in two roles: `screenPoint` fields pick a reference point on
+/// the *viewport*; `localPoint` fields pick a reference point on the *entity's own rect* that
+/// gets placed on top of that reference -- the engine's two-part anchor+pivot placement model
+/// (same split Unity/Unreal/Godot use), with self-descriptive names instead of "anchor"/"pivot"
+/// jargon that reads backwards against Apple's own CALayer.anchorPoint (which actually means
+/// what this engine calls `localPoint`, not `screenPoint`).
+public enum ScreenPoint: CaseIterable, Equatable, Sendable {
     case topLeft, topCenter, topRight
     case centerLeft, center, centerRight
     case bottomLeft, bottomCenter, bottomRight
 
-    /// The anchor's position in normalized viewport space: (0,0) is the top-left corner,
+    /// This point's position in normalized rect space: (0,0) is the top-left corner,
     /// (1,1) is the bottom-right corner.
     public var normalizedPoint: simd_float2 {
         switch self {
@@ -845,19 +848,33 @@ public class TextComponent: Component {
     public var placementMode: TextPlacementMode = .worldSpace
     /// Which of the nine standard viewport points `screenOffset` is measured from. Ignored in
     /// .worldSpace (the entity's own world-space transform is used instead).
-    public var screenAnchor: TextScreenAnchor = .topLeft
-    /// Pixel offset, y-down, from `screenAnchor`'s resolved position -- the baseline position
+    public var screenPoint: ScreenPoint = .topLeft
+    /// Pixel offset, y-down, from `screenPoint`'s resolved position -- the baseline position
     /// when placementMode is .screenSpace. Resolution/aspect independent: a label anchored
     /// .bottomRight with offset (-20, -20) stays 20px from that corner on any screen size.
     /// Ignored in .worldSpace (the entity's own world-space transform is used instead).
     public var screenOffset: simd_float2 = .zero
+    /// Which point of this label's own bounding box (total advance width x ascent+descent)
+    /// aligns to `screenPoint` -- e.g. `screenPoint: .center` + `localPoint: .center` truly
+    /// centers the label, `.bottomRight`/`.bottomRight` keeps it flush in that corner.
+    /// Applies in BOTH placement modes (unlike screenPoint/screenOffset, not screen-space-only):
+    /// in .worldSpace it shifts the billboard the same way, relative to the entity position.
+    /// Defaults to `.center`, matching Unity's RectTransform default pivot.
+    public var localPoint: ScreenPoint = .center
 
-    /// True when `cachedInstanceBuffer` no longer reflects text/color/size/fontAtlas and the
-    /// text render pass needs to rebuild it. Placement (placementMode/screenAnchor/screenOffset)
-    /// doesn't affect glyph layout, so changing those alone doesn't dirty the cache.
+    /// True when the cached layout (instance buffer + bounding box) no longer reflects
+    /// text/color/size/fontAtlas and the text render pass needs to rebuild it. Placement
+    /// (placementMode/screenPoint/screenOffset/localPoint) doesn't affect glyph layout, so
+    /// changing those alone doesn't dirty the cache.
     var isDirty: Bool = true
     var cachedInstanceBuffer: MTLBuffer?
     var cachedInstanceCount: Int = 0
+    /// Total glyph advance width, and the font's ascent/descent scaled to this label's size --
+    /// all in the same baseline-relative local units as each glyph's `localOffsetAndSize`.
+    /// Recomputed alongside `cachedInstanceBuffer` (same dirty-flag), used to resolve `localPoint`.
+    var cachedBoundsWidth: Float = 0
+    var cachedBoundsAscent: Float = 0
+    var cachedBoundsDescent: Float = 0
 
     public required init() {}
 }
@@ -878,10 +895,15 @@ public class ImageComponent: Component {
     public var uvRect: simd_float4 = .init(0, 0, 1, 1)
 
     /// Which of the nine standard viewport points `screenOffset` is measured from.
-    public var screenAnchor: TextScreenAnchor = .topLeft
-    /// Pixel offset, y-down, from `screenAnchor`'s resolved position. Resolution/aspect
+    public var screenPoint: ScreenPoint = .topLeft
+    /// Pixel offset, y-down, from `screenPoint`'s resolved position. Resolution/aspect
     /// independent, same convention as TextComponent.screenOffset.
     public var screenOffset: simd_float2 = .zero
+    /// Which point of this image's own rect aligns to `screenPoint` -- e.g. `screenPoint: .center`
+    /// + `localPoint: .center` truly centers the image, `.bottomRight`/`.bottomRight` keeps it
+    /// flush in that corner. Independent of `screenPoint`; defaults to `.center`, matching
+    /// Unity's RectTransform default pivot.
+    public var localPoint: ScreenPoint = .center
 
     /// Opt-in for `hitTestImage(at:)` to consider this image a click/tap target. Defaults to
     /// false: with no z-order between images (queryEntities has no stable paint order), a
@@ -892,13 +914,14 @@ public class ImageComponent: Component {
 
     public required init() {}
 
-    /// The quad's top-left corner (resolved from screenAnchor + screenOffset) and its size, in
-    /// the same top-left-origin/y-down viewport pixel space as renderInfo.viewPort -- the single
-    /// source of truth both the render pass and hitTestImage(at:) read, so they can't drift
-    /// apart on what "the rect" means.
+    /// The quad's top-left corner (resolved from screenPoint + screenOffset + localPoint) and
+    /// its size, in the same top-left-origin/y-down viewport pixel space as renderInfo.viewPort
+    /// -- the single source of truth both the render pass and hitTestImage(at:) read, so they
+    /// can't drift apart on what "the rect" means.
     var resolvedScreenRect: (origin: simd_float2, size: simd_float2) {
-        let anchorPixelPosition = screenAnchor.normalizedPoint * renderInfo.viewPort
-        return (anchorPixelPosition + screenOffset, size)
+        let anchorPixelPosition = screenPoint.normalizedPoint * renderInfo.viewPort + screenOffset
+        let localOffset = localPoint.normalizedPoint * size
+        return (anchorPixelPosition - localOffset, size)
     }
 }
 

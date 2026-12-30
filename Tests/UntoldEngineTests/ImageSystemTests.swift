@@ -91,29 +91,29 @@ final class ImageSystemTests: XCTestCase {
         XCTAssertEqual(component.uvRect, .init(0.5, 0, 0.5, 1))
     }
 
-    func testSetImageScreenAnchorDefaultsToTopLeftAnchorWithZeroOffset() throws {
+    func testSetImageScreenPointDefaultsToTopLeftWithZeroOffset() throws {
         try XCTSkipUnless(hasRenderDevice, "no Metal device on this machine")
         _ = try writeMinimalUtex(named: "TestImage")
 
         let entityId = createEntity()
         setEntityImage(entityId: entityId, imageAsset: "TestImage")
-        setImageScreenAnchor(entityId: entityId)
+        setImageScreenPoint(entityId: entityId)
 
         let component = try XCTUnwrap(scene.get(component: ImageComponent.self, for: entityId))
-        XCTAssertEqual(component.screenAnchor, .topLeft)
+        XCTAssertEqual(component.screenPoint, .topLeft)
         XCTAssertEqual(component.screenOffset, .zero)
     }
 
-    func testSetImageScreenAnchorStoresAnchorAndOffsetIndependently() throws {
+    func testSetImageScreenPointStoresPointAndOffsetIndependently() throws {
         try XCTSkipUnless(hasRenderDevice, "no Metal device on this machine")
         _ = try writeMinimalUtex(named: "TestImage")
 
         let entityId = createEntity()
         setEntityImage(entityId: entityId, imageAsset: "TestImage")
-        setImageScreenAnchor(entityId: entityId, anchor: .bottomRight, offset: .init(-20, -20))
+        setImageScreenPoint(entityId: entityId, screenPoint: .bottomRight, offset: .init(-20, -20))
 
         let component = try XCTUnwrap(scene.get(component: ImageComponent.self, for: entityId))
-        XCTAssertEqual(component.screenAnchor, .bottomRight)
+        XCTAssertEqual(component.screenPoint, .bottomRight)
         XCTAssertEqual(component.screenOffset, .init(-20, -20))
     }
 

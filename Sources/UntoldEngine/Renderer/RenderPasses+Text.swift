@@ -25,6 +25,7 @@ public extension RenderPasses {
 
         struct WorldDraw {
             let entityPosition: simd_float3
+            let localPointOffset: simd_float2
             let texture: MTLTexture
             let instanceBuffer: MTLBuffer
             let instanceCount: Int
@@ -45,17 +46,23 @@ public extension RenderPasses {
                   let (instanceBuffer, instanceCount) = instanceBuffer(for: textComponent, fontAtlas: fontAtlas)
             else { continue }
 
+            let pointOffset = localPointOffset(for: textComponent)
+
             switch textComponent.placementMode {
             case .worldSpace:
                 worldDraws.append(WorldDraw(
-                    entityPosition: getPosition(entityId: entityId), texture: fontAtlas.texture,
+                    entityPosition: getPosition(entityId: entityId), localPointOffset: pointOffset, texture: fontAtlas.texture,
                     instanceBuffer: instanceBuffer, instanceCount: instanceCount
                 ))
             case .screenSpace:
                 guard !renderInfo.isXRStereoMode else { continue }
-                let anchorPixelPosition = textComponent.screenAnchor.normalizedPoint * renderInfo.viewPort
+                let anchorPixelPosition = textComponent.screenPoint.normalizedPoint * renderInfo.viewPort + textComponent.screenOffset
+                // Matches vertexTextScreenShader's pixelPos = anchor + (local.x, -local.y): the
+                // localPoint's local contribution to screen pixels is (local.x, -local.y), so
+                // shift the anchor back by that to land localPoint exactly on it.
+                let screenPosition = anchorPixelPosition - simd_float2(pointOffset.x, -pointOffset.y)
                 screenDraws.append(ScreenDraw(
-                    screenPosition: anchorPixelPosition + textComponent.screenOffset, texture: fontAtlas.texture,
+                    screenPosition: screenPosition, texture: fontAtlas.texture,
                     instanceBuffer: instanceBuffer, instanceCount: instanceCount
                 ))
             }
@@ -109,8 +116,12 @@ public extension RenderPasses {
             let cameraWorldPosition = simd_float3(cameraTranslation.x, cameraTranslation.y, cameraTranslation.z)
 
             for draw in worldDraws {
-                var entityPosition = draw.entityPosition
-                let (right, up) = billboardAxes(cameraPosition: cameraWorldPosition, entityPosition: entityPosition)
+                let (right, up) = billboardAxes(cameraPosition: cameraWorldPosition, entityPosition: draw.entityPosition)
+                // Shifts the billboard origin back by localPoint's world-space contribution
+                // (projected through the same billboard axes each glyph's own local offset
+                // uses), so that point -- not always the baseline-left start -- lands exactly
+                // on the entity's world position.
+                var entityPosition = draw.entityPosition - right * draw.localPointOffset.x - up * draw.localPointOffset.y
                 var billboardRight = right
                 var billboardUp = up
                 renderEncoder.setVertexBuffer(draw.instanceBuffer, offset: 0, index: Int(textPassGlyphInstanceIndex.rawValue))
@@ -154,7 +165,9 @@ public extension RenderPasses {
     /// The per-entity instance buffer, rebuilt only when `textComponent.isDirty` (text, color,
     /// size, or the font atlas changed since the last frame it was drawn) -- a static label
     /// costs one glyph-layout pass and one GPU upload total, not one per frame.
-    private static func instanceBuffer(for textComponent: TextComponent, fontAtlas: FontAtlasAsset) -> (buffer: MTLBuffer, count: Int)? {
+    ///
+    /// Internal (not private), not public -- exercised directly by tests, never exposed as API.
+    static func instanceBuffer(for textComponent: TextComponent, fontAtlas: FontAtlasAsset) -> (buffer: MTLBuffer, count: Int)? {
         if !textComponent.isDirty,
            let cachedBuffer = textComponent.cachedInstanceBuffer,
            textComponent.cachedInstanceCount > 0
@@ -217,7 +230,25 @@ public extension RenderPasses {
             ))
             cursorX += glyph.advanceWidth * scale
         }
+        // Cached for pivot resolution (screen- and world-space alike) -- ascent/descent are
+        // both positive magnitudes (CTFontGetDescent's convention, baked as-is by the font
+        // cooker), so total line height is simply their sum.
+        textComponent.cachedBoundsWidth = cursorX
+        textComponent.cachedBoundsAscent = fontAtlas.metrics.ascent * scale
+        textComponent.cachedBoundsDescent = fontAtlas.metrics.descent * scale
         return instances
+    }
+
+    /// localPoint's position in the same baseline-relative, y-up local units as each glyph's
+    /// `localOffsetAndSize` -- localPoint.normalizedPoint is (0,0)=visual top-left, (1,1)=visual
+    /// bottom-right, which maps to local y=+ascent at the top and y=-descent at the bottom.
+    ///
+    /// Internal (not private), not public -- exercised directly by tests, never exposed as API.
+    static func localPointOffset(for textComponent: TextComponent) -> simd_float2 {
+        let point = textComponent.localPoint.normalizedPoint
+        let x = point.x * textComponent.cachedBoundsWidth
+        let y = textComponent.cachedBoundsAscent - point.y * (textComponent.cachedBoundsAscent + textComponent.cachedBoundsDescent)
+        return simd_float2(x, y)
     }
 
     /// A look-at billboard's right/up axes: derived from the camera's *position* relative to

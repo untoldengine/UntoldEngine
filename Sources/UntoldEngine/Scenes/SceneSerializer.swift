@@ -177,7 +177,7 @@ enum TextPlacementModeData: String, Codable {
     case screenSpace
 }
 
-enum TextScreenAnchorData: String, Codable {
+enum ScreenPointData: String, Codable {
     case topLeft, topCenter, topRight
     case centerLeft, center, centerRight
     case bottomLeft, bottomCenter, bottomRight
@@ -192,8 +192,9 @@ struct TextData: Codable {
     var color: simd_float4 = .init(1, 1, 1, 1)
     var size: Float = 1.0
     var placementMode: TextPlacementModeData = .worldSpace
-    var screenAnchor: TextScreenAnchorData = .topLeft
+    var screenPoint: ScreenPointData = .topLeft
     var screenOffset: simd_float2 = .zero
+    var localPoint: ScreenPointData = .center
 }
 
 struct EnvironmentData: Codable {
@@ -693,12 +694,15 @@ private func applyDeserializedText(entityId: EntityID, entityData: EntityData) {
 
     if textData.placementMode == .screenSpace {
         setEntityTextScreenPosition(
-            entityId: entityId, anchor: textScreenAnchor(from: textData.screenAnchor), offset: textData.screenOffset
+            entityId: entityId, screenPoint: screenPoint(from: textData.screenPoint), offset: textData.screenOffset,
+            localPoint: screenPoint(from: textData.localPoint)
         )
+    } else {
+        setTextLocalPoint(entityId: entityId, screenPoint(from: textData.localPoint))
     }
 }
 
-private func textScreenAnchor(from data: TextScreenAnchorData) -> TextScreenAnchor {
+private func screenPoint(from data: ScreenPointData) -> ScreenPoint {
     switch data {
     case .topLeft: .topLeft
     case .topCenter: .topCenter
@@ -712,8 +716,8 @@ private func textScreenAnchor(from data: TextScreenAnchorData) -> TextScreenAnch
     }
 }
 
-private func textScreenAnchorData(from anchor: TextScreenAnchor) -> TextScreenAnchorData {
-    switch anchor {
+private func screenPointData(from point: ScreenPoint) -> ScreenPointData {
+    switch point {
     case .topLeft: .topLeft
     case .topCenter: .topCenter
     case .topRight: .topRight
@@ -1122,8 +1126,9 @@ public func serializeScene() -> SceneData {
                 color: textComponent.color,
                 size: textComponent.size,
                 placementMode: textComponent.placementMode == .screenSpace ? .screenSpace : .worldSpace,
-                screenAnchor: textScreenAnchorData(from: textComponent.screenAnchor),
-                screenOffset: textComponent.screenOffset
+                screenPoint: screenPointData(from: textComponent.screenPoint),
+                screenOffset: textComponent.screenOffset,
+                localPoint: screenPointData(from: textComponent.localPoint)
             )
         }
 

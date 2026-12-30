@@ -106,17 +106,21 @@ final class ButtonSystemTests: XCTestCase {
     /// logic never reads the backing texture.
     @discardableResult
     private func makeButton(
-        anchor: TextScreenAnchor = .topLeft,
+        screenPoint: ScreenPoint = .topLeft,
         offset: simd_float2 = .zero,
         size: simd_float2 = .init(100, 50)
     ) -> EntityID {
         let entityId = createEntity()
         registerComponent(entityId: entityId, componentType: ImageComponent.self)
         let image = scene.get(component: ImageComponent.self, for: entityId)!
-        image.screenAnchor = anchor
+        image.screenPoint = screenPoint
         image.screenOffset = offset
         image.size = size
         image.interactive = true
+        // Pinned explicitly: ImageComponent.localPoint now defaults to .center (matching
+        // Unity), but these tests' rect math is written assuming screenPoint is the content's
+        // own top-left corner.
+        image.localPoint = .topLeft
 
         registerComponent(entityId: entityId, componentType: ButtonComponent.self)
         let button = scene.get(component: ButtonComponent.self, for: entityId)!

@@ -58,19 +58,22 @@ Each update function is a no-op (with a logged error) if the entity has no `Imag
 
 ## Screen-Space Placement
 
-Every image entity is anchored to a fixed point on screen, the same convention as text's screen-space mode:
+Every image entity is pinned to a fixed point on screen, the same convention as text's screen-space mode:
 
 ```swift
-setImageScreenAnchor(entityId: button, anchor: .bottomRight, offset: simd_float2(-20, -20))
+// localPoint defaults to .center, matching this screenPoint -- truly centered, no override needed.
+setImageScreenPoint(entityId: button, screenPoint: .center)
 ```
 
 ```swift
-public func setImageScreenAnchor(
-    entityId: EntityID, anchor: TextScreenAnchor = .topLeft, offset: simd_float2 = .zero
+public func setImageScreenPoint(
+    entityId: EntityID, screenPoint: ScreenPoint = .topLeft, offset: simd_float2 = .zero, localPoint: ScreenPoint = .center
 )
 ```
 
-This anchors the quad's top-left corner at a pixel offset (top-left origin, y-down — the same convention as the engine's `viewPort`) from one of nine standard viewport anchor points (`.topLeft`, `.topCenter`, `.topRight`, `.centerLeft`, `.center`, `.centerRight`, `.bottomLeft`, `.bottomCenter`, `.bottomRight`). Anchoring keeps placement resolution/aspect-independent: an image anchored `.bottomRight` with offset `(-20, -20)` stays 20px from that corner on any screen size.
+`screenPoint` is a reference point on the viewport (top-left origin, y-down — the same convention as the engine's `viewPort`), one of nine standard points (`.topLeft`, `.topCenter`, `.topRight`, `.centerLeft`, `.center`, `.centerRight`, `.bottomLeft`, `.bottomCenter`, `.bottomRight`). `localPoint` is which point *of the image's own rect* lands on that reference — independent of `screenPoint`, defaulting to `.center` (matching Unity's `RectTransform` default pivot; other engines call this pairing "anchor + pivot" or "anchor + alignment", but we use literal names since "anchor" collides confusingly with Apple's own `CALayer.anchorPoint`, which actually means `localPoint`). Pairing a matching screenPoint+localPoint is the common case: `.center`/`.center` (the default) truly centers the image; `.bottomRight`/`.bottomRight` (with an inset `offset`) keeps it flush in that corner instead of centering on that inset point. Change localPoint alone with `setImageLocalPoint(entityId:_:)` / `getImageLocalPoint(entityId:)`. `hitTestImage`/buttons automatically respect it, since they read the same resolved rect the render pass draws.
+
+Anchoring keeps placement resolution/aspect-independent: an image pinned to `.bottomRight` with offset `(-20, -20)` and `localPoint: .bottomRight` stays 20px from that corner on any screen size — the `localPoint` override is necessary here since the default `.center` would otherwise center the image on that inset point instead.
 
 There's no world-space placement mode for images in v1 — if you need a 3D-placed decal or billboard, this isn't it yet.
 
@@ -134,7 +137,7 @@ setEntityButton(
     hoverTint: simd_float4(0.9, 0.9, 0.9, 1),
     pressedTint: simd_float4(0.7, 0.7, 0.7, 1)
 )
-setImageScreenAnchor(entityId: startButton, anchor: .center)
+setImageScreenPoint(entityId: startButton, screenPoint: .center)
 ```
 
 ```swift
@@ -178,7 +181,7 @@ func handleInput() {
 ```swift
 let label = createEntity()
 setEntityText(entityId: label, text: "Start", fontAsset: "Inter")
-setEntityTextScreenPosition(entityId: label, anchor: .center)
+setEntityTextScreenPosition(entityId: label, screenPoint: .center)
 ```
 
 ---

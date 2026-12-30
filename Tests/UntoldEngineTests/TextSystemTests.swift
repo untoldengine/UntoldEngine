@@ -104,7 +104,7 @@ final class TextSystemTests: XCTestCase {
 
         let component = try XCTUnwrap(scene.get(component: TextComponent.self, for: entityId))
         XCTAssertEqual(component.placementMode, .screenSpace)
-        XCTAssertEqual(component.screenAnchor, .topLeft)
+        XCTAssertEqual(component.screenPoint, .topLeft)
         XCTAssertEqual(component.screenOffset, .zero)
     }
 
@@ -113,11 +113,11 @@ final class TextSystemTests: XCTestCase {
 
         let entityId = createEntity()
         setEntityText(entityId: entityId, text: "A", fontAsset: "TestFont")
-        setEntityTextScreenPosition(entityId: entityId, anchor: .bottomRight, offset: .init(-20, -20))
+        setEntityTextScreenPosition(entityId: entityId, screenPoint: .bottomRight, offset: .init(-20, -20))
 
         let component = try XCTUnwrap(scene.get(component: TextComponent.self, for: entityId))
         XCTAssertEqual(component.placementMode, .screenSpace)
-        XCTAssertEqual(component.screenAnchor, .bottomRight)
+        XCTAssertEqual(component.screenPoint, .bottomRight)
         XCTAssertEqual(component.screenOffset, .init(-20, -20))
     }
 
@@ -128,8 +128,8 @@ final class TextSystemTests: XCTestCase {
         let smallViewport = simd_float2(390, 844)
         let largeViewport = simd_float2(1920, 1080)
 
-        let smallPosition = TextScreenAnchor.bottomRight.normalizedPoint * smallViewport + offset
-        let largePosition = TextScreenAnchor.bottomRight.normalizedPoint * largeViewport + offset
+        let smallPosition = ScreenPoint.bottomRight.normalizedPoint * smallViewport + offset
+        let largePosition = ScreenPoint.bottomRight.normalizedPoint * largeViewport + offset
 
         // Same fixed inset from the corner on both screens, not a fraction that balloons with
         // viewport size, and not pinned to one absolute coordinate regardless of viewport size.
@@ -191,5 +191,43 @@ final class TextSystemTests: XCTestCase {
 
         let component = try XCTUnwrap(scene.get(component: TextComponent.self, for: entityId))
         XCTAssertNil(component.fontAtlas)
+    }
+
+    func testLocalPointDefaultsToCenterAndCanBeSetIndependentlyOfScreenPoint() throws {
+        try XCTSkipUnless(hasRenderDevice, "no Metal device on this machine")
+
+        let entityId = createEntity()
+        setEntityText(entityId: entityId, text: "AB", fontAsset: "TestFont")
+        let component = try XCTUnwrap(scene.get(component: TextComponent.self, for: entityId))
+        XCTAssertEqual(component.localPoint, .center, "default localPoint matches Unity's RectTransform default pivot")
+
+        setEntityTextScreenPosition(entityId: entityId, screenPoint: .topLeft, offset: .zero, localPoint: .topLeft)
+        XCTAssertEqual(component.screenPoint, .topLeft)
+        XCTAssertEqual(component.localPoint, .topLeft)
+
+        setTextLocalPoint(entityId: entityId, .bottomRight)
+        XCTAssertEqual(component.localPoint, .bottomRight)
+        XCTAssertEqual(getTextLocalPoint(entityId: entityId), .bottomRight)
+        // screenPoint is untouched by setTextLocalPoint -- the two fields are independent.
+        XCTAssertEqual(component.screenPoint, .topLeft)
+    }
+
+    func testCenterLocalPointOffsetUsesRealGlyphLayoutBounds() throws {
+        try XCTSkipUnless(hasRenderDevice, "no Metal device on this machine")
+
+        let entityId = createEntity()
+        setEntityText(entityId: entityId, text: "AB", fontAsset: "TestFont")
+        let component = try XCTUnwrap(scene.get(component: TextComponent.self, for: entityId))
+        let atlas = try XCTUnwrap(component.fontAtlas)
+
+        // Triggers the same glyph layout + bounds caching the render pass performs.
+        _ = try XCTUnwrap(RenderPasses.instanceBuffer(for: component, fontAtlas: atlas))
+        XCTAssertGreaterThan(component.cachedBoundsWidth, 0, "laying out a non-empty string must produce a positive width")
+        XCTAssertGreaterThan(component.cachedBoundsAscent, 0)
+
+        setTextLocalPoint(entityId: entityId, .center)
+        let offset = RenderPasses.localPointOffset(for: component)
+        XCTAssertEqual(offset.x, component.cachedBoundsWidth / 2, accuracy: 0.001)
+        XCTAssertEqual(offset.y, (component.cachedBoundsAscent - component.cachedBoundsDescent) / 2, accuracy: 0.001)
     }
 }

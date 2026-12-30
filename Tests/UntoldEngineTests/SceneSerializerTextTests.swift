@@ -85,7 +85,7 @@ final class SceneSerializerTextTests: XCTestCase {
         let entityId = createEntity()
         setEntityName(entityId: entityId, name: "HUDLabel")
         setEntityText(entityId: entityId, text: "A", fontAsset: "TestFont")
-        setEntityTextScreenPosition(entityId: entityId, anchor: .bottomRight, offset: .init(12, 34))
+        setEntityTextScreenPosition(entityId: entityId, screenPoint: .bottomRight, offset: .init(12, 34))
 
         let snapshot = serializeScene()
         resetEngineTestState()
@@ -95,7 +95,7 @@ final class SceneSerializerTextTests: XCTestCase {
         let restored = try XCTUnwrap(reverseEntityNameMap["HUDLabel"]?.first)
         let component = try XCTUnwrap(scene.get(component: TextComponent.self, for: restored))
         XCTAssertEqual(component.placementMode, .screenSpace)
-        XCTAssertEqual(component.screenAnchor, .bottomRight)
+        XCTAssertEqual(component.screenPoint, .bottomRight)
         XCTAssertEqual(component.screenOffset, .init(12, 34))
     }
 
