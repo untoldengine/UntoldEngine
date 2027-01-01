@@ -1769,7 +1769,9 @@ private final class BoundedAsyncLoadDispatcher: @unchecked Sendable {
     private var nextIndex = 0
     private var remaining: Int
 
-    private static let maxConcurrentLoads = 8
+    /// See `scaledMaxConcurrentLoads` (AssetLoadingState.swift) for why this scales with
+    /// the device's core count instead of a flat constant.
+    private static let maxConcurrentLoads = scaledMaxConcurrentLoads(processorCount: ProcessInfo.processInfo.activeProcessorCount)
 
     init(starters: [(@escaping (Bool) -> Void) -> Void], onAllComplete: (() -> Void)? = nil) {
         self.starters = starters
