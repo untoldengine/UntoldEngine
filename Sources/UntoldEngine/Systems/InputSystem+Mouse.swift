@@ -125,14 +125,18 @@ public extension InputSystem {
         /// physical backing pixels. On any Retina/HiDPI display those differ by the window's
         /// backing scale factor -- without this, mouseX/mouseY silently read roughly half the
         /// magnitude screen-space code expects, so a hit-test against anything not pinned at
-        /// the exact top-left corner would always miss. `event.window` is a synchronous,
-        /// non-mutating ObjC-bridged property read, safe from this nonisolated context (the
-        /// handler is always invoked on the main thread by AppKit's event monitor) -- wrapping
-        /// it in `MainActor.assumeIsolated` would require capturing `event` itself across an
-        /// isolation boundary, which the compiler can't prove safe here since the caller
-        /// (the NSEvent local monitor closure) still uses `event` afterward (`return event`).
+        /// the exact top-left corner would always miss. `NSWindow.backingScaleFactor` is
+        /// `@MainActor`-isolated in the SDK; `MainActor.assumeIsolated` is sound here because
+        /// this handler is always invoked on the main thread by AppKit's local event monitor.
+        /// `event.window` is read first and passed into the isolated closure as a plain local
+        /// -- capturing `event` itself there trips the compiler's region-isolation "sending"
+        /// check (the caller still uses `event` afterward, e.g. `return event`), even though
+        /// nothing here is actually concurrent.
         private func backingScale(for event: NSEvent) -> Float {
-            Float(event.window?.backingScaleFactor ?? 1.0)
+            let window = event.window
+            return MainActor.assumeIsolated {
+                Float(window?.backingScaleFactor ?? 1.0)
+            }
         }
 
         private func handleLeftMouseDown(_ event: NSEvent) {
