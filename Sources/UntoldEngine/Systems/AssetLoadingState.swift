@@ -123,6 +123,19 @@ public func unlockWorldAccessGate() {
     WorldAccessGate.shared.unlockAccess()
 }
 
+/// Shared by `BoundedAsyncLoadDispatcher` (SceneSerializer.swift) and `PackLoadDispatcher`
+/// (RegistrationSystem.swift) to size their concurrency window. Both dispatchers throttle
+/// `setEntityMeshAsync` calls because each one's `Task` body eventually blocks a thread in
+/// Swift's cooperative pool on `withWorldMutationGate`'s lock above -- firing more of these
+/// at once than the pool has threads to spare can leave every thread parked on that lock
+/// with none free to run the continuation that releases it (a genuine deadlock, GH #1484).
+/// A flat `8` is safe on many-core Macs/Simulators but can exhaust a low-core device's pool,
+/// so the cap scales with the device's actual processor count instead, reserving at least
+/// one thread and never dropping below 2 concurrent loads.
+func scaledMaxConcurrentLoads(processorCount: Int) -> Int {
+    min(8, max(2, processorCount - 1))
+}
+
 /// Execute a world-mutation critical section while pausing XR scene traversal.
 @inline(__always)
 public func withWorldMutationGate<T>(_ body: () throws -> T) rethrows -> T {

@@ -2963,7 +2963,9 @@ private final class PackLoadDispatcher: @unchecked Sendable {
     /// shared buffers alive.
     private let builds = UntoldBuildCache()
 
-    private static let maxConcurrentLoads = 8
+    /// See `scaledMaxConcurrentLoads` (AssetLoadingState.swift) for why this scales with
+    /// the device's core count instead of a flat constant.
+    private static let maxConcurrentLoads = scaledMaxConcurrentLoads(processorCount: ProcessInfo.processInfo.activeProcessorCount)
 
     init(
         models: [UntoldPackModelEntry],
