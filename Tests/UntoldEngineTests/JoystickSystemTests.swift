@@ -24,12 +24,19 @@ final class JoystickSystemTests: XCTestCase {
     private var previousDevice: MTLDevice?
     private var tempRoot: URL!
     private var hasRenderDevice = false
+    private var originalViewport: simd_float2!
 
     private let normalTint = simd_float4(1, 1, 1, 1)
     private let activeTint = simd_float4(0.7, 0.7, 0.7, 1)
 
     override func setUp() async throws {
         resetEngineTestState()
+        originalViewport = renderInfo.viewPort
+        renderInfo.viewPort = simd_float2(1000, 1000)
+        // Reset the "active joystick"/"was pressed last call" runtime state deterministically
+        // -- it's module-level (one cursor/touch can only drag one joystick at a time), so it
+        // survives resetEngineTestState() and otherwise leaks across tests.
+        _ = updateJoystick(at: .zero, isPressed: false)
         previousAssetBasePath = assetBasePath
         previousDevice = renderInfo.device
         tempRoot = FileManager.default.temporaryDirectory
@@ -44,6 +51,7 @@ final class JoystickSystemTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        renderInfo.viewPort = originalViewport
         assetBasePath = previousAssetBasePath
         if hasRenderDevice {
             renderInfo.device = previousDevice
@@ -147,6 +155,105 @@ final class JoystickSystemTests: XCTestCase {
 
         let joystick = try XCTUnwrap(scene.get(component: JoystickComponent.self, for: entityId))
         XCTAssertEqual(getJoystickKnobEntityId(entityId: entityId), joystick.knobEntityId)
+    }
+
+    /// Anchors the base at the exact center of the 1000x1000 test viewport (`screenPoint:
+    /// .center`, `localPoint: .center`, zero offset), so the base's resolved center is
+    /// simply `(500, 500)` -- easy to reason about by hand.
+    private static let testBaseCenter = simd_float2(500, 500)
+
+    @discardableResult
+    private func makeJoystick(
+        baseSize: simd_float2 = .init(100, 100),
+        knobSize: simd_float2 = .init(40, 40),
+        radius: Float = 30,
+        deadZone: Float = 0.2
+    ) throws -> EntityID {
+        try writeMinimalUtex(named: "JoystickBase")
+        try writeMinimalUtex(named: "JoystickKnob")
+
+        let entityId = createEntity()
+        setEntityJoystick(
+            entityId: entityId,
+            baseImageAsset: "JoystickBase",
+            knobImageAsset: "JoystickKnob",
+            baseSize: baseSize,
+            knobSize: knobSize,
+            radius: radius,
+            deadZone: deadZone
+        )
+        setImageScreenPoint(entityId: entityId, screenPoint: .center, offset: .zero, localPoint: .center)
+        return entityId
+    }
+
+    func testDragWithinRadiusReportsScaledDirection() throws {
+        try XCTSkipUnless(hasRenderDevice, "no Metal device on this machine")
+        let entityId = try makeJoystick()
+        let joystick = try XCTUnwrap(scene.get(component: JoystickComponent.self, for: entityId))
+        let baseCenter = Self.testBaseCenter
+
+        _ = updateJoystick(at: baseCenter, isPressed: true) // press-down edge, inside base
+        let result = updateJoystick(at: baseCenter + simd_float2(15, 0), isPressed: true)
+
+        XCTAssertEqual(result.activeEntityId, entityId)
+        XCTAssertEqual(result.direction.x, 0.5, accuracy: 0.001) // 15 / radius(30)
+        XCTAssertEqual(result.direction.y, 0, accuracy: 0.001)
+
+        let knobImage = try XCTUnwrap(scene.get(component: ImageComponent.self, for: joystick.knobEntityId))
+        XCTAssertEqual(knobImage.tint, joystick.activeTint)
+    }
+
+    func testDragBeyondRadiusClampsDirectionToUnitMagnitude() throws {
+        try XCTSkipUnless(hasRenderDevice, "no Metal device on this machine")
+        let entityId = try makeJoystick()
+        let baseCenter = Self.testBaseCenter
+
+        _ = updateJoystick(at: baseCenter, isPressed: true)
+        let result = updateJoystick(at: baseCenter + simd_float2(300, 0), isPressed: true)
+
+        XCTAssertEqual(result.activeEntityId, entityId)
+        XCTAssertEqual(result.direction.x, 1.0, accuracy: 0.001)
+        XCTAssertEqual(result.direction.y, 0, accuracy: 0.001)
+    }
+
+    func testDragWithinDeadZoneReportsZeroDirection() throws {
+        try XCTSkipUnless(hasRenderDevice, "no Metal device on this machine")
+        let entityId = try makeJoystick() // deadZone 0.2 * radius 30 = 6px
+        let baseCenter = Self.testBaseCenter
+
+        _ = updateJoystick(at: baseCenter, isPressed: true)
+        let result = updateJoystick(at: baseCenter + simd_float2(3, 0), isPressed: true)
+
+        XCTAssertEqual(result.activeEntityId, entityId)
+        XCTAssertEqual(result.direction, .zero)
+    }
+
+    func testReleaseSnapsKnobBackToCenterAndZeroesDirection() throws {
+        try XCTSkipUnless(hasRenderDevice, "no Metal device on this machine")
+        let entityId = try makeJoystick()
+        let joystick = try XCTUnwrap(scene.get(component: JoystickComponent.self, for: entityId))
+        let baseCenter = Self.testBaseCenter
+
+        _ = updateJoystick(at: baseCenter, isPressed: true)
+        _ = updateJoystick(at: baseCenter + simd_float2(20, 0), isPressed: true)
+
+        let released = updateJoystick(at: baseCenter + simd_float2(20, 0), isPressed: false)
+        XCTAssertNil(released.activeEntityId)
+        XCTAssertEqual(released.direction, .zero)
+
+        let knobImage = try XCTUnwrap(scene.get(component: ImageComponent.self, for: joystick.knobEntityId))
+        XCTAssertEqual(knobImage.tint, joystick.normalTint)
+        XCTAssertEqual(knobImage.screenOffset, baseCenter)
+    }
+
+    func testPressOutsideBaseDoesNotCaptureTheJoystick() throws {
+        try XCTSkipUnless(hasRenderDevice, "no Metal device on this machine")
+        let entityId = try makeJoystick()
+        _ = entityId
+
+        let result = updateJoystick(at: simd_float2(900, 900), isPressed: true)
+        XCTAssertNil(result.activeEntityId)
+        XCTAssertEqual(result.direction, .zero)
     }
 
     func testDestroyEntityRemovesJoystickComponentAndKnobEntity() throws {
