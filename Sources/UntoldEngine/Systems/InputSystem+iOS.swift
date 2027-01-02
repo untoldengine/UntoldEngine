@@ -141,15 +141,24 @@ public extension InputSystem {
 
         // MARK: - Continuous touch-down
 
+        /// `UIGestureRecognizer.location(in:)` is in UIKit points; `renderInfo.viewPort` (set
+        /// from `MTKView.drawableSize`, see `UntoldEngine.swift`) and everything screen-space
+        /// hit-testing computes against (`resolvedScreenRect`) is in the drawable's physical
+        /// backing pixels. On any Retina device (2x/3x `contentScaleFactor`) those differ, so
+        /// without this, touchX/touchY silently read a fraction of the magnitude screen-space
+        /// code expects -- a button rendered dead-center would hit-test as if it were up near
+        /// the top-left. Mirrors `InputSystem+Mouse.swift`'s `backingScale(for:)` for the same
+        /// reason on macOS.
         @objc private func handleTouchDownGesture(_ gesture: UILongPressGestureRecognizer) {
             guard let view = gesture.view else { return }
             let location = gesture.location(in: view)
+            let scale = Float(view.contentScaleFactor)
 
             switch gesture.state {
             case .began, .changed:
                 iosTouchState.isTouching = true
-                iosTouchState.touchX = Float(location.x)
-                iosTouchState.touchY = Float(location.y)
+                iosTouchState.touchX = Float(location.x) * scale
+                iosTouchState.touchY = Float(location.y) * scale
 
             case .ended, .cancelled, .failed:
                 iosTouchState.isTouching = false
