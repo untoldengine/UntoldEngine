@@ -115,3 +115,78 @@ public func updateButtons(isPressed: Bool) -> ButtonUpdateResult {
 public func updateButtons() -> ButtonUpdateResult {
     updateButtons(at: currentScreenPointerPosition(), isPressed: isScreenPointerPressed())
 }
+
+private final class MultiTouchButtonRuntimeState: @unchecked Sendable {
+    let lock = NSLock()
+    var wasPressedByPointer: [Int: Bool] = [:]
+}
+
+private let multiTouchButtonRuntimeState = MultiTouchButtonRuntimeState()
+
+/// Multi-touch-aware counterpart to `updateButtons()`: polls `activeScreenPointers()`
+/// instead of a single position/isPressed pair, so independent simultaneous touches each
+/// drive their own hover/press/click state -- e.g. tapping a button with one finger while
+/// a different finger holds a virtual joystick (`updateJoystickMultiTouch()`) doesn't
+/// interfere with either. On macOS (one pointer, the mouse) this behaves the same as
+/// `updateButtons()`; use whichever matches your app's input model, not both for the same
+/// buttons in the same frame (each has its own runtime state, so mixing them per-entity is
+/// undefined in practice even though nothing stops you from calling both).
+///
+/// Tint is resolved once per button from *all* pointers together, not per pointer, so a
+/// button isn't repeatedly reset to `normalTint` by a pointer not hovering it just because
+/// another pointer is handled later in the pass: pressed beats hovered beats normal.
+@discardableResult
+public func updateButtonsMultiTouch() -> [ButtonUpdateResult] {
+    updateButtonsMultiTouch(pointers: activeScreenPointers())
+}
+
+/// The pointer-list-taking core of `updateButtonsMultiTouch()`, split out so tests can
+/// inject synthetic pointers -- `activeScreenPointers()` only ever reports one real pointer
+/// on macOS (the platform tests run on), so exercising independent multi-pointer behavior
+/// deterministically needs this seam.
+func updateButtonsMultiTouch(pointers: [ScreenPointer]) -> [ButtonUpdateResult] {
+    var hoveredEntityByPointer: [Int: EntityID] = [:]
+    for pointer in pointers {
+        if let hit = hitTestImage(at: pointer.position),
+           scene.get(component: ButtonComponent.self, for: hit.entityId) != nil
+        {
+            hoveredEntityByPointer[pointer.id] = hit.entityId
+        }
+    }
+
+    for entityId in queryEntities(with: [ButtonComponent.self, ImageComponent.self]) {
+        guard let buttonComponent = scene.get(component: ButtonComponent.self, for: entityId),
+              let imageComponent = scene.get(component: ImageComponent.self, for: entityId)
+        else { continue }
+
+        var isHovered = false
+        var isPressed = false
+        for pointer in pointers where hoveredEntityByPointer[pointer.id] == entityId {
+            isHovered = true
+            if pointer.isPressed { isPressed = true }
+        }
+
+        imageComponent.tint = isPressed ? buttonComponent.pressedTint : (isHovered ? buttonComponent.hoverTint : buttonComponent.normalTint)
+    }
+
+    multiTouchButtonRuntimeState.lock.lock()
+    let wasPressedByPointer = multiTouchButtonRuntimeState.wasPressedByPointer
+    multiTouchButtonRuntimeState.lock.unlock()
+
+    var results: [ButtonUpdateResult] = []
+    var newWasPressedByPointer: [Int: Bool] = [:]
+    for pointer in pointers {
+        newWasPressedByPointer[pointer.id] = pointer.isPressed
+        guard let hoveredEntityId = hoveredEntityByPointer[pointer.id] else { continue }
+
+        let wasPressed = wasPressedByPointer[pointer.id] ?? false
+        let clickedEntityId = (pointer.isPressed && !wasPressed) ? hoveredEntityId : nil
+        results.append(ButtonUpdateResult(hoveredEntityId: hoveredEntityId, clickedEntityId: clickedEntityId))
+    }
+
+    multiTouchButtonRuntimeState.lock.lock()
+    multiTouchButtonRuntimeState.wasPressedByPointer = newWasPressedByPointer
+    multiTouchButtonRuntimeState.lock.unlock()
+
+    return results
+}

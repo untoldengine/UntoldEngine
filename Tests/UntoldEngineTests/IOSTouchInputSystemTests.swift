@@ -165,6 +165,33 @@ final class IOSTouchStateTests: XCTestCase {
         #endif
     }
 
+    func test_activeScreenPointers_iOS_oneEntryPerActiveTouch() {
+        #if os(iOS)
+            let input = InputSystem.shared
+            input.iosTouchState = IOSTouchState()
+            input.iosTouchState.activeTouches = [0: simd_float2(10, 20), 1: simd_float2(30, 40)]
+
+            let pointers = activeScreenPointers().sorted { $0.id < $1.id }
+            XCTAssertEqual(pointers.count, 2)
+            XCTAssertEqual(pointers[0].id, 0)
+            XCTAssertEqual(pointers[0].position, simd_float2(10, 20))
+            XCTAssertTrue(pointers[0].isPressed)
+            XCTAssertEqual(pointers[1].id, 1)
+            XCTAssertEqual(pointers[1].position, simd_float2(30, 40))
+
+            input.iosTouchState = IOSTouchState()
+        #endif
+    }
+
+    func test_activeScreenPointers_iOS_emptyWhenNoTouches() {
+        #if os(iOS)
+            let input = InputSystem.shared
+            input.iosTouchState = IOSTouchState()
+
+            XCTAssertTrue(activeScreenPointers().isEmpty)
+        #endif
+    }
+
     func test_isScreenPointerPressed_iOS_readsIsTouching() {
         #if os(iOS)
             let input = InputSystem.shared

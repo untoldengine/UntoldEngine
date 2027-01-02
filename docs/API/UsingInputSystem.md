@@ -209,7 +209,8 @@ func handleInput() {
 
 | Group | Fields |
 |---|---|
-| Continuous touch-down | `isTouching`, `touchX`, `touchY` |
+| Continuous touch-down (primary touch) | `isTouching`, `touchX`, `touchY` |
+| Continuous multi-touch (every touch) | `activeTouches` |
 | Single-finger drag | `isDragging`, `dragX`, `dragY`, `dragDeltaX`, `dragDeltaY`, `dragGestureState` |
 | Tap | `tapped`, `tapX`, `tapY` |
 | Double tap | `doubleTapped`, `doubleTapX`, `doubleTapY` |
@@ -217,6 +218,8 @@ func handleInput() {
 | Pinch | `isPinching`, `pinchScaleDelta` |
 
 `tapped` and `doubleTapped` are brief pulses — they auto-clear after ~0.1 s so you don't need to reset them manually. `dragDeltaX/Y` and `twoFingerDeltaX/Y` are reset to zero at the end of each gesture, so no manual reset is needed there either. `isTouching` needs no reset either — it tracks the live touch state directly, true exactly while a finger is down.
+
+**`activeTouches: [Int: simd_float2]`** is every currently-down finger, keyed by a token stable for that touch's lifetime (began...ended/cancelled) — not meaningful beyond identity/equality within that lifetime, and not reused once the finger lifts. `isTouching`/`touchX`/`touchY` only ever mirror one touch (the "primary" one, i.e. whichever has been held longest) — fine for single-touch interaction, but two fingers down simultaneously (e.g. holding a joystick with one thumb while tapping a button with another) need `activeTouches`, or more likely its cross-platform wrapper, `activeScreenPointers()`, below. `activeTouches` is deliberately **not** populated from a `UIGestureRecognizer`'s `location(in:)` — once a recognizer tracks more than one touch, that API collapses to the centroid of all of them, silently corrupting each individual finger's reported position. It comes from raw `UITouch` tracking instead.
 
 ### Cross-Platform Pointer Helpers
 
@@ -228,6 +231,19 @@ public func isScreenPointerPressed() -> Bool
 ```
 
 `currentScreenPointerPosition()` resolves to `InputSystem.shared.mouseX/mouseY` (flipped to top-left-origin, y-down) on macOS, and `IOSTouchState.touchX/touchY` on iOS. `isScreenPointerPressed()` resolves to `keyState.leftMousePressed` on macOS, and `IOSTouchState.isTouching` on iOS. Both are `.zero`/`false` on platforms with no single-screen pointer concept (visionOS stereo rendering). You rarely call these directly — they're what the zero-argument `updateButtons()` and `updateJoystick()` convenience overloads use internally so the exact same call site works on both platforms.
+
+For simultaneous multi-touch (iOS) there's a third function, the multi-pointer counterpart to the two above:
+
+```swift
+public struct ScreenPointer: Sendable {
+    public let id: Int
+    public let position: simd_float2
+    public let isPressed: Bool
+}
+public func activeScreenPointers() -> [ScreenPointer]
+```
+
+On macOS this always returns exactly one entry (`id: 0`, mirroring the single mouse cursor — `isPressed` reflects `leftMousePressed` even when `false`, so hover still works). On iOS it returns one entry per currently-down finger (from `IOSTouchState.activeTouches`), each always `isPressed: true` — empty when no finger is down. `updateButtonsMultiTouch()`/`updateJoystickMultiTouch()` (`docs/API/UsingImageRendering.md`) poll this so independent simultaneous touches — e.g. holding a joystick with one finger while tapping a button with another — don't interfere with each other.
 
 ---
 

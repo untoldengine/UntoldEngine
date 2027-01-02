@@ -104,6 +104,12 @@ public final class InputSystem: @unchecked Sendable {
         var iosTouchGestureRecognizers: [UIGestureRecognizer] = []
         weak var iosTouchView: UIView?
         var iosGestureDelegate: TouchGestureDelegate?
+        var iosMultiTouchObserver: MultiTouchObserver?
+        // Per-touch identity -> stable token, since UITouch itself isn't usable as a
+        // dictionary key across its own lifetime (ObjectIdentifier is, as long as the
+        // touch object is retained, which UIKit guarantees for an active touch).
+        var iosTouchTokens: [ObjectIdentifier: Int] = [:]
+        var iosNextTouchToken = 0
     #endif
 
     // Shared state
