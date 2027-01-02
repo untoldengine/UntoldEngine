@@ -940,6 +940,29 @@ public class ButtonComponent: Component {
     public required init() {}
 }
 
+/// Layered onto a "base" entity that already has an interactive ImageComponent (see
+/// `setEntityJoystick`). The draggable "knob" is a second, separately created entity
+/// (`knobEntityId`) -- its own ImageComponent is positioned relative to the base's screen
+/// anchor each frame by `updateJoystick(at:isPressed:)`, clamped to `radius` pixels from
+/// center, with `deadZone` (0...1, fraction of radius) before any output counts as non-zero.
+public class JoystickComponent: Component {
+    /// The knob's own entity, created internally by `setEntityJoystick`. Destroying the base
+    /// entity must also destroy this one (see `removeEntityJoystick`) -- it is not reachable
+    /// any other way.
+    public var knobEntityId: EntityID = .invalid
+    /// Maximum distance, in pixels, the knob can be dragged from the base's center.
+    public var radius: Float = 32
+    /// Fraction of `radius` (0...1) the knob must move before `updateJoystick` reports a
+    /// non-zero direction, to absorb small/noisy touches near center.
+    public var deadZone: Float = 0.1
+    /// Applied to the knob when not being dragged.
+    public var normalTint: simd_float4 = .init(1, 1, 1, 1)
+    /// Applied to the knob while actively dragged.
+    public var activeTint: simd_float4 = .init(1, 1, 1, 1)
+
+    public required init() {}
+}
+
 public class ScenegraphComponent: Component {
     var parent: EntityID = .invalid
     var level: Int = 0 // level 0 means no parent
