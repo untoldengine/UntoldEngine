@@ -37,6 +37,7 @@ final class JoystickSystemTests: XCTestCase {
         // -- it's module-level (one cursor/touch can only drag one joystick at a time), so it
         // survives resetEngineTestState() and otherwise leaks across tests.
         _ = updateJoystick(at: .zero, isPressed: false)
+        _ = updateJoystickMultiTouch(pointers: [])
         previousAssetBasePath = assetBasePath
         previousDevice = renderInfo.device
         tempRoot = FileManager.default.temporaryDirectory
@@ -167,7 +168,8 @@ final class JoystickSystemTests: XCTestCase {
         baseSize: simd_float2 = .init(100, 100),
         knobSize: simd_float2 = .init(40, 40),
         radius: Float = 30,
-        deadZone: Float = 0.2
+        deadZone: Float = 0.2,
+        offset: simd_float2 = .zero
     ) throws -> EntityID {
         try writeMinimalUtex(named: "JoystickBase")
         try writeMinimalUtex(named: "JoystickKnob")
@@ -182,7 +184,7 @@ final class JoystickSystemTests: XCTestCase {
             radius: radius,
             deadZone: deadZone
         )
-        setImageScreenPoint(entityId: entityId, screenPoint: .center, offset: .zero, localPoint: .center)
+        setImageScreenPoint(entityId: entityId, screenPoint: .center, offset: offset, localPoint: .center)
         return entityId
     }
 
@@ -254,6 +256,79 @@ final class JoystickSystemTests: XCTestCase {
         let result = updateJoystick(at: simd_float2(900, 900), isPressed: true)
         XCTAssertNil(result.activeEntityId)
         XCTAssertEqual(result.direction, .zero)
+    }
+
+    // MARK: - Multi-touch (#1499)
+
+    func testMultiTouchTwoPointersDragTwoJoysticksIndependently() throws {
+        try XCTSkipUnless(hasRenderDevice, "no Metal device on this machine")
+        let leftOffset = simd_float2(-300, 0)
+        let rightOffset = simd_float2(300, 0)
+        let leftJoystick = try makeJoystick(offset: leftOffset)
+        let rightJoystick = try makeJoystick(offset: rightOffset)
+        let leftCenter = Self.testBaseCenter + leftOffset
+        let rightCenter = Self.testBaseCenter + rightOffset
+
+        let pointerLeft = ScreenPointer(id: 1, position: leftCenter, isPressed: true)
+        let pointerRight = ScreenPointer(id: 2, position: rightCenter, isPressed: true)
+        _ = updateJoystickMultiTouch(pointers: [pointerLeft, pointerRight]) // capture both, press-down edge
+
+        let draggedLeft = ScreenPointer(id: 1, position: leftCenter + simd_float2(10, 0), isPressed: true)
+        let draggedRight = ScreenPointer(id: 2, position: rightCenter + simd_float2(0, -10), isPressed: true)
+        let results = updateJoystickMultiTouch(pointers: [draggedLeft, draggedRight])
+
+        let byEntity = Dictionary(uniqueKeysWithValues: results.compactMap { result -> (EntityID, simd_float2)? in
+            guard let id = result.activeEntityId else { return nil }
+            return (id, result.direction)
+        })
+        XCTAssertEqual(byEntity[leftJoystick]?.x ?? -1, 10.0 / 30.0, accuracy: 0.001)
+        XCTAssertEqual(byEntity[leftJoystick]?.y ?? -1, 0, accuracy: 0.001)
+        XCTAssertEqual(byEntity[rightJoystick]?.x ?? -1, 0, accuracy: 0.001)
+        XCTAssertEqual(byEntity[rightJoystick]?.y ?? -1, -10.0 / 30.0, accuracy: 0.001)
+    }
+
+    func testMultiTouchReleasingOnePointerDoesNotAffectTheOthersJoystick() throws {
+        try XCTSkipUnless(hasRenderDevice, "no Metal device on this machine")
+        let leftOffset = simd_float2(-300, 0)
+        let rightOffset = simd_float2(300, 0)
+        let leftJoystick = try makeJoystick(offset: leftOffset)
+        let rightJoystick = try makeJoystick(offset: rightOffset)
+        let leftCenter = Self.testBaseCenter + leftOffset
+        let rightCenter = Self.testBaseCenter + rightOffset
+
+        _ = updateJoystickMultiTouch(pointers: [
+            ScreenPointer(id: 1, position: leftCenter, isPressed: true),
+            ScreenPointer(id: 2, position: rightCenter, isPressed: true),
+        ])
+
+        // Pointer 1 releases; pointer 2 keeps dragging.
+        let results = updateJoystickMultiTouch(pointers: [
+            ScreenPointer(id: 2, position: rightCenter + simd_float2(15, 0), isPressed: true),
+        ])
+
+        XCTAssertFalse(results.contains { $0.activeEntityId == leftJoystick }, "released pointer's joystick must not still report active")
+        XCTAssertTrue(results.contains { $0.activeEntityId == rightJoystick })
+
+        let leftJoystickComponent = try XCTUnwrap(scene.get(component: JoystickComponent.self, for: leftJoystick))
+        let leftKnobImage = try XCTUnwrap(scene.get(component: ImageComponent.self, for: leftJoystickComponent.knobEntityId))
+        XCTAssertEqual(leftKnobImage.tint, leftJoystickComponent.normalTint, "left knob must snap back once its pointer releases")
+    }
+
+    func testMultiTouchSecondPointerCannotCaptureAnAlreadyCapturedJoystick() throws {
+        try XCTSkipUnless(hasRenderDevice, "no Metal device on this machine")
+        let entityId = try makeJoystick()
+        let center = Self.testBaseCenter
+
+        // Pointer 1 captures the one joystick on its press-down edge.
+        _ = updateJoystickMultiTouch(pointers: [ScreenPointer(id: 1, position: center, isPressed: true)])
+
+        // Pointer 2 lands on the same base on its own press-down edge -- nothing left to capture.
+        let results = updateJoystickMultiTouch(pointers: [
+            ScreenPointer(id: 1, position: center, isPressed: true),
+            ScreenPointer(id: 2, position: center, isPressed: true),
+        ])
+
+        XCTAssertEqual(results.filter { $0.activeEntityId == entityId }.count, 1, "only one pointer may hold a given joystick at a time")
     }
 
     func testDestroyEntityRemovesJoystickComponentAndKnobEntity() throws {

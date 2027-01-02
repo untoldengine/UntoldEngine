@@ -179,6 +179,24 @@ The zero-argument form reads both the pointer position and pressed state for you
 
 **No hover on iOS.** `hoveredEntityId`/`hoverTint` are reachable on macOS, where the mouse can be over a button without a button being pressed. There's no touchscreen equivalent of "near but not touching" — on iOS a button only ever shows `normalTint` or `pressedTint`; design your button art accordingly if you're targeting both platforms.
 
+**Multiple simultaneous touches.** `updateButtons()`/`updateButtons(at:isPressed:)` only ever look at one point — fine for macOS (one mouse), but on iOS a second finger tapping a different button while the first is held elsewhere (e.g. on a joystick, below) has nowhere to register. For that, poll `updateButtonsMultiTouch()` instead:
+
+```swift
+public func updateButtonsMultiTouch() -> [ButtonUpdateResult]
+```
+
+It reads every currently active pointer via `activeScreenPointers()` (`docs/API/UsingInputSystem.md`) and returns one result per pointer that's hovering/pressing a button — each button's tint is still resolved once per frame from all pointers together (pressed beats hovered beats normal), so one pointer's pass never stomps another's. On macOS this returns the same single-element-or-empty result as the single-pointer form; it only actually differs on iOS with 2+ fingers down.
+
+```swift
+func handleInput() {
+    for result in updateButtonsMultiTouch() {
+        if let clicked = result.clickedEntityId, clicked == startButton {
+            // handle the click -- may fire once per simultaneously-tapped button per frame
+        }
+    }
+}
+```
+
 **No auto-created label.** A button's caption, if any, is just a separate screen-space `Text` entity (see `docs/API/UsingTextRendering.md`) positioned with the same anchor/offset as the button:
 
 ```swift
@@ -248,7 +266,26 @@ Like `updateButtons()`, the zero-argument form reads pointer position/pressed st
 
 `direction` is scaled so its magnitude is `0...1` at `radius` — `(1, 0)` means "dragged fully right to the edge of the radius," not a unit vector to multiply by your own speed separately (it already is that). It's `.zero` whenever nothing is being dragged, or the drag hasn't cleared `deadZone` yet.
 
-**Only one joystick can be dragged at a time** (one touch/cursor). A drag is captured by whichever joystick's base rect contains the point on the press-down edge — even if you then drag the knob outside the base's rect, it stays captured by that joystick until you release. Every joystick not currently captured keeps snapping its knob back to center with `normalTint`, so releasing always resets visually regardless of which one (if any) was active.
+**Only one joystick can be dragged at a time** (one touch/cursor) *with this zero-argument/`at:isPressed:` form*. A drag is captured by whichever joystick's base rect contains the point on the press-down edge — even if you then drag the knob outside the base's rect, it stays captured by that joystick until you release. Every joystick not currently captured keeps snapping its knob back to center with `normalTint`, so releasing always resets visually regardless of which one (if any) was active.
+
+**Multiple simultaneous touches.** On iOS, holding a movement joystick with one thumb while tapping a shoot/action button with another (or dragging two joysticks at once) needs `updateJoystickMultiTouch()` instead:
+
+```swift
+public func updateJoystickMultiTouch() -> [JoystickUpdateResult]
+```
+
+Same idea as `updateButtonsMultiTouch()`: polls `activeScreenPointers()` and returns one result per currently-dragged joystick. Each pointer can capture at most one joystick and each joystick can be captured by at most one pointer (first pointer to land on an uncaptured base's rect wins) — the same capture rule as the single-pointer form, generalized so it doesn't assume there's only one pointer to begin with. A pointer dragging a joystick doesn't block a different pointer from tapping a button (`updateButtonsMultiTouch()`) or another joystick in the same frame. On macOS this behaves the same as the single-pointer form.
+
+```swift
+func handleInput() {
+    for result in updateJoystickMultiTouch() where result.activeEntityId == moveStick {
+        var position = getPosition(entityId: player)
+        position.x += result.direction.x * moveSpeed * deltaTime
+        position.z += result.direction.y * moveSpeed * deltaTime
+        translateTo(entityId: player, position: position)
+    }
+}
+```
 
 Change tints later with `updateJoystickTints(entityId:normalTint:activeTint:)`; get the internally created knob entity (e.g. to give it a custom label or additional visual effect) with `getJoystickKnobEntityId(entityId:)`.
 

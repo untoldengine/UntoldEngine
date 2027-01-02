@@ -142,6 +142,48 @@ public func isScreenPointerPressed() -> Bool {
     #endif
 }
 
+/// One active screen pointer -- a mouse cursor on macOS, or a single finger on iOS. `id` is
+/// stable for that pointer's lifetime (see `activeScreenPointers()`), not meaningful beyond
+/// identity/equality comparisons across calls within the same press/touch.
+public struct ScreenPointer: Sendable {
+    public let id: Int
+    public let position: simd_float2
+    public let isPressed: Bool
+
+    public init(id: Int, position: simd_float2, isPressed: Bool) {
+        self.id = id
+        self.position = position
+        self.isPressed = isPressed
+    }
+}
+
+/// Every screen pointer active *this frame* -- the multi-touch-aware counterpart to
+/// `currentScreenPointerPosition()`/`isScreenPointerPressed()`, which only ever describe one
+/// pointer. `updateButtonsMultiTouch()`/`updateJoystickMultiTouch()` (`ButtonSystem.swift`/
+/// `JoystickSystem.swift`) poll this so simultaneous, independent interactions work -- e.g.
+/// holding a joystick with one finger while tapping a button with another.
+///
+/// - **macOS**: always exactly one entry (`id: 0`), mirroring the mouse -- `isPressed`
+///   reflects `leftMousePressed` even when `false`, so hover still works through this path
+///   too. There's genuinely only one cursor; this isn't a simulated multi-touch.
+/// - **iOS**: one entry per currently-down finger, each always `isPressed: true` -- a touch
+///   that isn't down doesn't exist, so there's no iOS equivalent of hover here either (same
+///   reasoning as the single-pointer path). Empty when no finger is down.
+/// - Other platforms (e.g. visionOS stereo rendering): always `[]`, matching
+///   `currentScreenPointerPosition()`'s `.zero`/`isScreenPointerPressed()`'s `false` -- no
+///   single-screen pointer concept once rendering splits per eye.
+public func activeScreenPointers() -> [ScreenPointer] {
+    #if os(macOS)
+        return [ScreenPointer(id: 0, position: currentScreenPointerPosition(), isPressed: isScreenPointerPressed())]
+    #elseif os(iOS)
+        return getIOSTouchState().activeTouches.map { token, position in
+            ScreenPointer(id: token, position: position, isPressed: true)
+        }
+    #else
+        return []
+    #endif
+}
+
 // MARK: - Spatial Manipulation Config (visionOS)
 
 #if os(visionOS)

@@ -164,3 +164,114 @@ public func updateJoystick(at point: simd_float2, isPressed: Bool) -> JoystickUp
 public func updateJoystick() -> JoystickUpdateResult {
     updateJoystick(at: currentScreenPointerPosition(), isPressed: isScreenPointerPressed())
 }
+
+private final class MultiTouchJoystickRuntimeState: @unchecked Sendable {
+    let lock = NSLock()
+    var activeEntityByPointer: [Int: EntityID] = [:]
+    var wasPressedByPointer: [Int: Bool] = [:]
+}
+
+private let multiTouchJoystickRuntimeState = MultiTouchJoystickRuntimeState()
+
+/// Multi-touch-aware counterpart to `updateJoystick()`: polls `activeScreenPointers()`
+/// instead of a single position/isPressed pair, so each pointer can independently capture
+/// and drag its own joystick -- e.g. one finger holding a movement joystick while a
+/// different finger taps a button (`updateButtonsMultiTouch()`) or a second joystick. Each
+/// pointer can capture at most one joystick, and each joystick can be captured by at most
+/// one pointer (first pointer to land on an uncaptured base's rect, on that pointer's
+/// press-down edge, wins) -- same capture rule as `updateJoystick(at:isPressed:)`,
+/// generalized across pointers instead of assuming there is only one.
+@discardableResult
+public func updateJoystickMultiTouch() -> [JoystickUpdateResult] {
+    updateJoystickMultiTouch(pointers: activeScreenPointers())
+}
+
+/// The pointer-list-taking core of `updateJoystickMultiTouch()`, split out so tests can
+/// inject synthetic pointers -- see `updateButtonsMultiTouch(pointers:)`'s doc comment for
+/// why.
+func updateJoystickMultiTouch(pointers: [ScreenPointer]) -> [JoystickUpdateResult] {
+    multiTouchJoystickRuntimeState.lock.lock()
+    var activeEntityByPointer = multiTouchJoystickRuntimeState.activeEntityByPointer
+    let wasPressedByPointer = multiTouchJoystickRuntimeState.wasPressedByPointer
+    multiTouchJoystickRuntimeState.lock.unlock()
+
+    // Drop captures for pointers that are no longer down.
+    for pointerId in activeEntityByPointer.keys where !pointers.contains(where: { $0.id == pointerId && $0.isPressed }) {
+        activeEntityByPointer.removeValue(forKey: pointerId)
+    }
+
+    var claimedEntities = Set(activeEntityByPointer.values)
+
+    // Capture pass: on each pointer's press-down edge, claim the first uncaptured
+    // joystick whose base rect contains it.
+    for pointer in pointers {
+        let wasPressed = wasPressedByPointer[pointer.id] ?? false
+        guard pointer.isPressed, !wasPressed, activeEntityByPointer[pointer.id] == nil else { continue }
+
+        for entityId in queryEntities(with: [JoystickComponent.self, ImageComponent.self]) {
+            guard !claimedEntities.contains(entityId),
+                  let baseImageComponent = scene.get(component: ImageComponent.self, for: entityId)
+            else { continue }
+
+            let baseRect = baseImageComponent.resolvedScreenRect
+            if pointer.position.x >= baseRect.origin.x, pointer.position.x <= baseRect.origin.x + baseRect.size.x,
+               pointer.position.y >= baseRect.origin.y, pointer.position.y <= baseRect.origin.y + baseRect.size.y
+            {
+                activeEntityByPointer[pointer.id] = entityId
+                claimedEntities.insert(entityId)
+                break
+            }
+        }
+    }
+
+    var pointerByEntity: [EntityID: ScreenPointer] = [:]
+    for pointer in pointers {
+        if let entityId = activeEntityByPointer[pointer.id] {
+            pointerByEntity[entityId] = pointer
+        }
+    }
+
+    var results: [JoystickUpdateResult] = []
+    for entityId in queryEntities(with: [JoystickComponent.self, ImageComponent.self]) {
+        guard let joystickComponent = scene.get(component: JoystickComponent.self, for: entityId),
+              let baseImageComponent = scene.get(component: ImageComponent.self, for: entityId),
+              let knobImageComponent = scene.get(component: ImageComponent.self, for: joystickComponent.knobEntityId)
+        else { continue }
+
+        let baseRect = baseImageComponent.resolvedScreenRect
+        let baseCenter = baseRect.origin + baseRect.size * 0.5
+
+        guard let pointer = pointerByEntity[entityId] else {
+            setImageScreenPoint(entityId: joystickComponent.knobEntityId, screenPoint: .topLeft, offset: baseCenter, localPoint: .center)
+            knobImageComponent.tint = joystickComponent.normalTint
+            continue
+        }
+
+        var delta = pointer.position - baseCenter
+        let distance = simd_length(delta)
+        if joystickComponent.radius > 0, distance > joystickComponent.radius {
+            delta *= joystickComponent.radius / distance
+        }
+
+        setImageScreenPoint(entityId: joystickComponent.knobEntityId, screenPoint: .topLeft, offset: baseCenter + delta, localPoint: .center)
+        knobImageComponent.tint = joystickComponent.activeTint
+
+        let clampedDistance = min(distance, joystickComponent.radius)
+        let direction: simd_float2 = (joystickComponent.radius > 0 && clampedDistance >= joystickComponent.deadZone * joystickComponent.radius)
+            ? delta / joystickComponent.radius
+            : .zero
+        results.append(JoystickUpdateResult(activeEntityId: entityId, direction: direction))
+    }
+
+    var newWasPressedByPointer: [Int: Bool] = [:]
+    for pointer in pointers {
+        newWasPressedByPointer[pointer.id] = pointer.isPressed
+    }
+
+    multiTouchJoystickRuntimeState.lock.lock()
+    multiTouchJoystickRuntimeState.activeEntityByPointer = activeEntityByPointer
+    multiTouchJoystickRuntimeState.wasPressedByPointer = newWasPressedByPointer
+    multiTouchJoystickRuntimeState.lock.unlock()
+
+    return results
+}

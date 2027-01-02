@@ -39,6 +39,7 @@ final class ButtonSystemTests: XCTestCase {
         renderInfo.isXRStereoMode = false
         // Reset the "was pressed last call" runtime state deterministically.
         _ = updateButtons(at: .zero, isPressed: false)
+        _ = updateButtonsMultiTouch(pointers: [])
 
         previousAssetBasePath = assetBasePath
         previousDevice = renderInfo.device
@@ -233,7 +234,79 @@ final class ButtonSystemTests: XCTestCase {
             let image = try XCTUnwrap(scene.get(component: ImageComponent.self, for: entityId))
             XCTAssertEqual(image.tint, pressedTint)
         }
+
+        /// macOS always reports exactly one pointer (id 0) through `activeScreenPointers()`
+        /// -- there's genuinely only one cursor, unlike iOS's per-finger tokens (see
+        /// `IOSTouchStateTests.test_activeScreenPointers_iOS_oneEntryPerActiveTouch`).
+        func testActiveScreenPointersMacOSAlwaysReportsExactlyOnePointer() {
+            let input = InputSystem.shared
+            let previousMouseX = input.mouseX
+            let previousMouseY = input.mouseY
+            let previousPressed = input.keyState.leftMousePressed
+            defer {
+                input.mouseX = previousMouseX
+                input.mouseY = previousMouseY
+                input.keyState.leftMousePressed = previousPressed
+            }
+
+            input.mouseX = 50
+            input.mouseY = renderInfo.viewPort.y - 25
+            input.keyState.leftMousePressed = true
+
+            let pointers = activeScreenPointers()
+            XCTAssertEqual(pointers.count, 1)
+            XCTAssertEqual(pointers[0].id, 0)
+            XCTAssertEqual(pointers[0].position, simd_float2(50, 25))
+            XCTAssertTrue(pointers[0].isPressed)
+        }
     #endif
+
+    // MARK: - Multi-touch (#1499)
+
+    func testMultiTouchTwoPointersClickTwoDifferentButtonsIndependently() {
+        let buttonA = makeButton(screenPoint: .topLeft, size: .init(100, 50))
+        let buttonB = makeButton(screenPoint: .topLeft, offset: simd_float2(0, 200), size: .init(100, 50))
+
+        let pointerA = ScreenPointer(id: 1, position: simd_float2(50, 25), isPressed: true)
+        let pointerB = ScreenPointer(id: 2, position: simd_float2(50, 225), isPressed: true)
+
+        let results = updateButtonsMultiTouch(pointers: [pointerA, pointerB])
+
+        let clicked = Set(results.compactMap(\.clickedEntityId))
+        XCTAssertEqual(clicked, [buttonA, buttonB], "each pointer should click its own button independently")
+    }
+
+    func testMultiTouchOnePointerPressingDoesNotResetAnotherPointersHover() throws {
+        let buttonA = makeButton(screenPoint: .topLeft, size: .init(100, 50))
+        let buttonB = makeButton(screenPoint: .topLeft, offset: simd_float2(0, 200), size: .init(100, 50))
+
+        let pointerA = ScreenPointer(id: 1, position: simd_float2(50, 25), isPressed: true) // pressing buttonA
+        let pointerB = ScreenPointer(id: 2, position: simd_float2(50, 225), isPressed: false) // hovering buttonB
+
+        _ = updateButtonsMultiTouch(pointers: [pointerA, pointerB])
+
+        let imageA = try XCTUnwrap(scene.get(component: ImageComponent.self, for: buttonA))
+        let imageB = try XCTUnwrap(scene.get(component: ImageComponent.self, for: buttonB))
+        XCTAssertEqual(imageA.tint, pressedTint)
+        XCTAssertEqual(imageB.tint, hoverTint, "buttonB's hover must survive buttonA's pointer being handled in the same pass")
+    }
+
+    func testMultiTouchClickFiresOncePerPointerPressDownEdge() {
+        let entityId = makeButton()
+        let pointer = ScreenPointer(id: 1, position: simd_float2(50, 25), isPressed: true)
+
+        let first = updateButtonsMultiTouch(pointers: [pointer])
+        XCTAssertEqual(first.first?.clickedEntityId, entityId)
+
+        let stillHeld = updateButtonsMultiTouch(pointers: [pointer])
+        XCTAssertNil(stillHeld.first?.clickedEntityId, "holding must not re-fire a click for the same pointer")
+
+        let released = updateButtonsMultiTouch(pointers: [])
+        XCTAssertTrue(released.isEmpty)
+
+        let secondPress = updateButtonsMultiTouch(pointers: [pointer])
+        XCTAssertEqual(secondPress.first?.clickedEntityId, entityId, "a new press-down edge on the same pointer id should click again")
+    }
 
     func testDestroyEntityRemovesTheButtonComponent() {
         let entityId = makeButton()
