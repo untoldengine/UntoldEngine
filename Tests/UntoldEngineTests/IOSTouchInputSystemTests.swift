@@ -165,6 +165,19 @@ final class IOSTouchStateTests: XCTestCase {
         #endif
     }
 
+    func test_isScreenPointerPressed_iOS_readsIsTouching() {
+        #if os(iOS)
+            let input = InputSystem.shared
+            input.iosTouchState = IOSTouchState()
+            XCTAssertFalse(isScreenPointerPressed())
+
+            input.iosTouchState.isTouching = true
+            XCTAssertTrue(isScreenPointerPressed())
+
+            input.iosTouchState = IOSTouchState()
+        #endif
+    }
+
     // MARK: M2 — PanGestureState assignments
 
     func test_iosTouchState_dragGestureState_canBeSetAndCleared() {

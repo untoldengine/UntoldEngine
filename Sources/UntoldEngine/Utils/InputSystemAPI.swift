@@ -127,6 +127,21 @@ public func currentScreenPointerPosition() -> simd_float2 {
     #endif
 }
 
+/// Whether the screen pointer (mouse or finger) is currently held down -- the cross-platform
+/// `isPressed` source `updateButtons`/the virtual joystick poll, paired with
+/// `currentScreenPointerPosition()`. macOS reads `keyState.leftMousePressed`; iOS reads
+/// `IOSTouchState.isTouching` (continuous touch-down, not the one-frame tap pulse). Always
+/// `false` on other platforms, matching `currentScreenPointerPosition()`'s `.zero`.
+public func isScreenPointerPressed() -> Bool {
+    #if os(macOS)
+        return InputSystem.shared.keyState.leftMousePressed
+    #elseif os(iOS)
+        return getIOSTouchState().isTouching
+    #else
+        return false
+    #endif
+}
+
 // MARK: - Spatial Manipulation Config (visionOS)
 
 #if os(visionOS)
