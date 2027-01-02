@@ -138,17 +138,25 @@ Call `getIOSTouchState()` each frame to get a snapshot of all active gestures:
 
 | Gesture | Fields populated |
 |---|---|
+| Continuous touch-down | `isTouching`, `touchX`, `touchY` |
 | Single-finger drag | `isDragging`, `dragX`, `dragY`, `dragDeltaX`, `dragDeltaY`, `dragGestureState` |
 | Tap (single) | `tapped` (brief pulse), `tapX`, `tapY` |
 | Double tap | `doubleTapped` (brief pulse), `doubleTapX`, `doubleTapY` |
 | Two-finger pan | `twoFingerPanning`, `twoFingerDeltaX`, `twoFingerDeltaY` |
 | Pinch | `isPinching`, `pinchScaleDelta` (change in scale per frame; positive = spreading) |
 
+`isTouching`/`touchX`/`touchY` are different in kind from the others: `tapped`/`doubleTapped` are one-frame pulses fired after a gesture is fully recognized, and `isDragging` only goes true once a pan gesture clears its movement threshold. `isTouching` is true for the entire time a finger rests on the screen — touch-down to lift/cancel, no movement required — the iOS equivalent of `keyState.leftMousePressed` on macOS. It's what `updateButtons`/`updateJoystick` (see `docs/API/UsingImageRendering.md`) poll for press-and-hold feedback; reach for it any time you need "is a finger down right now", not a discrete gesture event.
+
 ```swift
 func handleInput() {
     if gameMode == false { return }
 
     let touch = getIOSTouchState()
+
+    // Continuous touch-down (press-and-hold, not a discrete gesture)
+    if touch.isTouching {
+        Logger.log(message: "Touching at (\(touch.touchX), \(touch.touchY))")
+    }
 
     // Single-finger drag
     if touch.isDragging {
@@ -201,13 +209,25 @@ func handleInput() {
 
 | Group | Fields |
 |---|---|
+| Continuous touch-down | `isTouching`, `touchX`, `touchY` |
 | Single-finger drag | `isDragging`, `dragX`, `dragY`, `dragDeltaX`, `dragDeltaY`, `dragGestureState` |
 | Tap | `tapped`, `tapX`, `tapY` |
 | Double tap | `doubleTapped`, `doubleTapX`, `doubleTapY` |
 | Two-finger pan | `twoFingerPanning`, `twoFingerDeltaX`, `twoFingerDeltaY` |
 | Pinch | `isPinching`, `pinchScaleDelta` |
 
-`tapped` and `doubleTapped` are brief pulses — they auto-clear after ~0.1 s so you don't need to reset them manually. `dragDeltaX/Y` and `twoFingerDeltaX/Y` are reset to zero at the end of each gesture, so no manual reset is needed there either.
+`tapped` and `doubleTapped` are brief pulses — they auto-clear after ~0.1 s so you don't need to reset them manually. `dragDeltaX/Y` and `twoFingerDeltaX/Y` are reset to zero at the end of each gesture, so no manual reset is needed there either. `isTouching` needs no reset either — it tracks the live touch state directly, true exactly while a finger is down.
+
+### Cross-Platform Pointer Helpers
+
+Screen-space UI (`docs/API/UsingImageRendering.md`'s hit-testing, buttons, and virtual joystick) needs a single pointer position + pressed state that works the same on macOS and iOS without each call site branching on platform. Two functions handle that:
+
+```swift
+public func currentScreenPointerPosition() -> simd_float2
+public func isScreenPointerPressed() -> Bool
+```
+
+`currentScreenPointerPosition()` resolves to `InputSystem.shared.mouseX/mouseY` (flipped to top-left-origin, y-down) on macOS, and `IOSTouchState.touchX/touchY` on iOS. `isScreenPointerPressed()` resolves to `keyState.leftMousePressed` on macOS, and `IOSTouchState.isTouching` on iOS. Both are `.zero`/`false` on platforms with no single-screen pointer concept (visionOS stereo rendering). You rarely call these directly — they're what the zero-argument `updateButtons()` and `updateJoystick()` convenience overloads use internally so the exact same call site works on both platforms.
 
 ---
 

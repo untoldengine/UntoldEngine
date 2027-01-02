@@ -103,6 +103,7 @@ public final class InputSystem: @unchecked Sendable {
     #if os(iOS)
         var iosTouchGestureRecognizers: [UIGestureRecognizer] = []
         weak var iosTouchView: UIView?
+        var iosGestureDelegate: TouchGestureDelegate?
     #endif
 
     // Shared state

@@ -203,6 +203,38 @@ final class ButtonSystemTests: XCTestCase {
         XCTAssertNil(result.clickedEntityId)
     }
 
+    #if os(macOS)
+        /// Covers the iOS-oriented #1492 wiring (`isScreenPointerPressed`, zero-arg
+        /// `updateButtons()`) from the macOS side, since that's what this suite runs under;
+        /// the iOS branch of both functions is exercised by `IOSTouchStateTests`.
+        func testUpdateButtonsZeroArgReadsLiveMouseStateOnMacOS() throws {
+            let entityId = makeButton()
+            let input = InputSystem.shared
+            let previousMouseX = input.mouseX
+            let previousMouseY = input.mouseY
+            let previousPressed = input.keyState.leftMousePressed
+            defer {
+                input.mouseX = previousMouseX
+                input.mouseY = previousMouseY
+                input.keyState.leftMousePressed = previousPressed
+            }
+
+            // currentScreenPointerPosition() flips macOS's bottom-left-origin mouseY against
+            // the 1000x1000 viewport set up in setUp(), so mouseY = 975 lands on point (50, 25).
+            input.mouseX = 50
+            input.mouseY = renderInfo.viewPort.y - 25
+            input.keyState.leftMousePressed = true
+
+            XCTAssertTrue(isScreenPointerPressed())
+            let result = updateButtons()
+
+            XCTAssertEqual(result.hoveredEntityId, entityId)
+            XCTAssertEqual(result.clickedEntityId, entityId)
+            let image = try XCTUnwrap(scene.get(component: ImageComponent.self, for: entityId))
+            XCTAssertEqual(image.tint, pressedTint)
+        }
+    #endif
+
     func testDestroyEntityRemovesTheButtonComponent() {
         let entityId = makeButton()
         XCTAssertNotNil(scene.get(component: ButtonComponent.self, for: entityId))

@@ -182,6 +182,10 @@ private func registerComponentCleanupHandlers() {
         removeEntityButton(entityId: entityId)
     }
 
+    ComponentRegistry.register(componentType: JoystickComponent.self, handlerId: "joystick", priority: 30) { entityId in
+        removeEntityJoystick(entityId: entityId)
+    }
+
     ComponentRegistry.register(componentType: StaticBatchComponent.self, handlerId: "staticBatch", priority: 30) { entityId in
         removeEntityStaticBatch(entityId: entityId)
     }
@@ -4160,6 +4164,20 @@ func removeEntityButton(entityId: EntityID) {
     if scene.get(component: ButtonComponent.self, for: entityId) != nil {
         scene.remove(component: ButtonComponent.self, from: entityId)
     }
+}
+
+func removeEntityJoystick(entityId: EntityID) {
+    guard let joystickComponent = scene.get(component: JoystickComponent.self, for: entityId) else {
+        return
+    }
+    // The knob is a separate entity with no scenegraph relationship to the base (it's
+    // positioned purely in screen space), so it isn't covered by destroyEntity's own
+    // parent/child cleanup -- mark it explicitly. finalizePendingDestroys' iterative pass
+    // picks up entities newly marked during cleanup, so this is safe to call from here.
+    if joystickComponent.knobEntityId != .invalid {
+        destroyEntity(entityId: joystickComponent.knobEntityId)
+    }
+    scene.remove(component: JoystickComponent.self, from: entityId)
 }
 
 func removeEntityScenegraph(entityId: EntityID) {

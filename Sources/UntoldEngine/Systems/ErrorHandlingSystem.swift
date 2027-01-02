@@ -105,6 +105,7 @@ public enum ErrorHandlingSystem: Int, Error, CustomStringConvertible {
     case noImageComponent = 1093
     case imageAssetNotFound = 1094
     case noButtonComponent = 1095
+    case noJoystickComponent = 1096
 
     public var description: String {
         switch self {
@@ -296,6 +297,8 @@ public enum ErrorHandlingSystem: Int, Error, CustomStringConvertible {
             return "Image asset not found"
         case .noButtonComponent:
             return "Does not have a Button component"
+        case .noJoystickComponent:
+            return "Does not have a Joystick component"
         }
     }
 }

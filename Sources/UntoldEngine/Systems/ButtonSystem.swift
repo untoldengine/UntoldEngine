@@ -106,3 +106,12 @@ public func updateButtons(at point: simd_float2, isPressed: Bool) -> ButtonUpdat
 public func updateButtons(isPressed: Bool) -> ButtonUpdateResult {
     updateButtons(at: currentScreenPointerPosition(), isPressed: isPressed)
 }
+
+/// Same as `updateButtons(isPressed:)`, but also reads `isPressed` for you via
+/// `isScreenPointerPressed()` -- the one-line call site that works unchanged on macOS
+/// (mouse) and iOS (touch). Hover tint never triggers on iOS: there's no "near but not
+/// touching" signal on a touchscreen, so only the pressed/normal tints are reachable there.
+@discardableResult
+public func updateButtons() -> ButtonUpdateResult {
+    updateButtons(at: currentScreenPointerPosition(), isPressed: isScreenPointerPressed())
+}
