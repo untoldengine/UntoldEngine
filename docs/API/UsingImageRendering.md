@@ -117,7 +117,7 @@ func handleInput() {
 
 If you already have a point in some other space (e.g. testing, or a custom cursor), pass it explicitly with `hitTestImage(at:)` instead — but it must already be in the same top-left-origin, y-down pixel space as `renderInfo.viewPort` and the image rects themselves. `currentScreenPointerPosition()` is what the no-argument form calls internally, and handles this for you:
 - **macOS**: `InputSystem.shared.mouseX/mouseY` is AppKit's bottom-left-origin, y-up — flipped.
-- **iOS**: `getIOSTouchState().tapX/tapY` is already top-left-origin, y-down — passed through unchanged.
+- **iOS**: `getIOSTouchState().touchX/touchY` — the continuous touch-down position (see `docs/API/UsingInputSystem.md`'s iOS section), not the one-shot tap pulse — is already top-left-origin, y-down, and passed through unchanged.
 
 **No z-order in v1.** Images have no paint-order/z-index concept, so if more than one interactive image's rect contains the point, which one `hitTestImage` returns is unspecified. In practice this only matters for overlapping interactive elements — keep those non-overlapping, or treat it as a future enhancement (same spirit as the deferred sprite-sheet/atlas feature above).
 
@@ -154,17 +154,16 @@ public func setEntityButton(
 
 All three tints default to opaque white (no visual change) — pass your own to get a hover/press highlight. Change them later with `updateButtonTints(entityId:normalTint:hoverTint:pressedTint:)`.
 
-Poll `updateButtons(isPressed:)` once per frame — it updates every button's tint for you (hover/pressed/normal) and tells you which button is hovered and which was just clicked:
+Poll `updateButtons()` once per frame — it updates every button's tint for you (hover/pressed/normal) and tells you which button is hovered and which was just clicked:
 
 ```swift
-public func updateButtons(isPressed: Bool) -> ButtonUpdateResult
+public func updateButtons() -> ButtonUpdateResult
 // struct ButtonUpdateResult { let hoveredEntityId: EntityID?; let clickedEntityId: EntityID? }
 ```
 
 ```swift
 func handleInput() {
-    let input = InputSystem.shared
-    let result = updateButtons(isPressed: input.keyState.leftMousePressed)
+    let result = updateButtons()
 
     if let clicked = result.clickedEntityId, clicked == startButton {
         // handle the click
@@ -172,9 +171,13 @@ func handleInput() {
 }
 ```
 
-`updateButtons` reads the current pointer position via `currentScreenPointerPosition()` and reuses `hitTestImage` internally (see the Hit-Testing section above for the point-space conversion it handles for you), so its "no z-order" limitation carries over to overlapping buttons too. If you need to pass a specific point instead (testing, a custom cursor), use `updateButtons(at:isPressed:)`.
+The zero-argument form reads both the pointer position and pressed state for you via `currentScreenPointerPosition()`/`isScreenPointerPressed()` (`docs/API/UsingInputSystem.md`) — the same call site works unchanged on macOS (mouse) and iOS (touch). If you need to pass a specific point/pressed state instead (testing, a custom cursor, driving it from something other than the screen pointer), use `updateButtons(at:isPressed:)`.
+
+`updateButtons` reuses `hitTestImage` internally, so its "no z-order" limitation carries over to overlapping buttons too.
 
 **Click fires on the press-down edge, not on release.** `clickedEntityId` is set the frame `isPressed` transitions from `false` to `true` while hovering a button — holding the button down doesn't re-fire it, and there's no "drag off before releasing cancels the click" tracking in v1.
+
+**No hover on iOS.** `hoveredEntityId`/`hoverTint` are reachable on macOS, where the mouse can be over a button without a button being pressed. There's no touchscreen equivalent of "near but not touching" — on iOS a button only ever shows `normalTint` or `pressedTint`; design your button art accordingly if you're targeting both platforms.
 
 **No auto-created label.** A button's caption, if any, is just a separate screen-space `Text` entity (see `docs/API/UsingTextRendering.md`) positioned with the same anchor/offset as the button:
 
@@ -186,6 +189,73 @@ setEntityTextScreenPosition(entityId: label, screenPoint: .center)
 
 ---
 
+## Virtual Joystick
+
+A virtual joystick is a draggable "knob" image confined to a radius around a "base" image — mainly useful on iOS, where there's no keyboard for movement input, though nothing in its code is iOS-specific. `setEntityJoystick` creates both images for you: the entity you pass in becomes the interactive base, and a second entity (tracked internally) becomes the non-interactive knob.
+
+```swift
+let moveStick = createEntity()
+setEntityJoystick(
+    entityId: moveStick,
+    baseImageAsset: "joystick_base",
+    knobImageAsset: "joystick_knob",
+    baseSize: simd_float2(120, 120),
+    knobSize: simd_float2(56, 56),
+    radius: 32,
+    deadZone: 0.1
+)
+setImageScreenPoint(entityId: moveStick, screenPoint: .bottomLeft, offset: simd_float2(24, -24))
+```
+
+```swift
+public func setEntityJoystick(
+    entityId: EntityID,
+    baseImageAsset: String,
+    knobImageAsset: String,
+    withExtension: String? = nil,
+    baseSize: simd_float2 = .init(120, 120),
+    knobSize: simd_float2 = .init(56, 56),
+    radius: Float = 32,
+    deadZone: Float = 0.1,
+    normalTint: simd_float4 = .init(1, 1, 1, 1),
+    activeTint: simd_float4 = .init(1, 1, 1, 1)
+)
+```
+
+`radius` is the maximum distance, in pixels, the knob can be dragged from the base's center. `deadZone` is a fraction of `radius` (0...1) the knob must move past before the reported direction counts as non-zero, to absorb small/noisy touches near center. `normalTint`/`activeTint` are applied to the knob when idle/being dragged — the joystick's equivalent of a button's tints (no separate hover state here either, same reasoning as buttons on iOS). Only the base is a hit-test target; positioning it uses the same `setImageScreenPoint` anchor+offset API as any other image (typically anchored to a screen corner for a thumb-reachable HUD control).
+
+Poll `updateJoystick()` once per frame — it drags/clamps/snaps-back the knob for you and reports the current direction:
+
+```swift
+public func updateJoystick() -> JoystickUpdateResult
+// struct JoystickUpdateResult { let activeEntityId: EntityID?; let direction: simd_float2 }
+```
+
+```swift
+func handleInput() {
+    let result = updateJoystick()
+
+    if result.activeEntityId == moveStick {
+        var position = getPosition(entityId: player)
+        position.x += result.direction.x * moveSpeed * deltaTime
+        position.z += result.direction.y * moveSpeed * deltaTime
+        translateTo(entityId: player, position: position)
+    }
+}
+```
+
+Like `updateButtons()`, the zero-argument form reads pointer position/pressed state from `currentScreenPointerPosition()`/`isScreenPointerPressed()` and works unchanged on macOS and iOS; use `updateJoystick(at:isPressed:)` to pass your own.
+
+`direction` is scaled so its magnitude is `0...1` at `radius` — `(1, 0)` means "dragged fully right to the edge of the radius," not a unit vector to multiply by your own speed separately (it already is that). It's `.zero` whenever nothing is being dragged, or the drag hasn't cleared `deadZone` yet.
+
+**Only one joystick can be dragged at a time** (one touch/cursor). A drag is captured by whichever joystick's base rect contains the point on the press-down edge — even if you then drag the knob outside the base's rect, it stays captured by that joystick until you release. Every joystick not currently captured keeps snapping its knob back to center with `normalTint`, so releasing always resets visually regardless of which one (if any) was active.
+
+Change tints later with `updateJoystickTints(entityId:normalTint:activeTint:)`; get the internally created knob entity (e.g. to give it a custom label or additional visual effect) with `getJoystickKnobEntityId(entityId:)`.
+
+---
+
 ## Cleanup
 
 `destroyEntity` tears an image entity down like any other entity — the texture reference is released, no extra cleanup call needed.
+
+For a joystick specifically, `destroyEntity(entityId:)` on the **base** entity also destroys its knob entity for you — there's no separate cleanup call to remember, even though the knob is a distinct `EntityID` under the hood.
