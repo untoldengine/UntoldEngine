@@ -19,6 +19,10 @@ final class IOSTouchStateTests: XCTestCase {
     func test_iosTouchState_defaultValues_allFalseAndZero() {
         let state = IOSTouchState()
 
+        XCTAssertFalse(state.isTouching)
+        XCTAssertEqual(state.touchX, 0)
+        XCTAssertEqual(state.touchY, 0)
+
         XCTAssertFalse(state.isDragging)
         XCTAssertEqual(state.dragX, 0)
         XCTAssertEqual(state.dragY, 0)
@@ -105,6 +109,60 @@ final class IOSTouchStateTests: XCTestCase {
         XCTAssertFalse(state.isPinching)
         XCTAssertEqual(state.pinchScaleDelta, 0)
         XCTAssertNil(state.dragGestureState)
+    }
+
+    // MARK: M5 — Continuous touch-down state (#1480)
+
+    func test_iosTouchState_touchDown_positionStoredCorrectly() {
+        var state = IOSTouchState()
+        state.isTouching = true
+        state.touchX = 140
+        state.touchY = 260
+
+        XCTAssertTrue(state.isTouching)
+        XCTAssertEqual(state.touchX, 140, accuracy: 0.001)
+        XCTAssertEqual(state.touchY, 260, accuracy: 0.001)
+    }
+
+    func test_iosTouchState_touchDown_doesNotAffectTapOrDrag() {
+        var state = IOSTouchState()
+        state.isTouching = true
+        state.touchX = 50
+        state.touchY = 60
+
+        XCTAssertFalse(state.tapped)
+        XCTAssertFalse(state.isDragging)
+        XCTAssertEqual(state.tapX, 0)
+        XCTAssertEqual(state.dragX, 0)
+    }
+
+    func test_iosTouchState_touchDown_clearsOnReset() {
+        var state = IOSTouchState()
+        state.isTouching = true
+        state.touchX = 10
+        state.touchY = 20
+
+        state = IOSTouchState()
+
+        XCTAssertFalse(state.isTouching)
+        XCTAssertEqual(state.touchX, 0)
+        XCTAssertEqual(state.touchY, 0)
+    }
+
+    func test_currentScreenPointerPosition_iOS_readsTouchDownPosition() {
+        #if os(iOS)
+            let input = InputSystem.shared
+            input.iosTouchState = IOSTouchState()
+            input.iosTouchState.isTouching = true
+            input.iosTouchState.touchX = 88
+            input.iosTouchState.touchY = 42
+
+            let point = currentScreenPointerPosition()
+            XCTAssertEqual(point.x, 88, accuracy: 0.001)
+            XCTAssertEqual(point.y, 42, accuracy: 0.001)
+
+            input.iosTouchState = IOSTouchState()
+        #endif
     }
 
     // MARK: M2 — PanGestureState assignments

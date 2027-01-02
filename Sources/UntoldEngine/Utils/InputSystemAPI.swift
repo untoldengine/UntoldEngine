@@ -110,8 +110,10 @@ public func getIOSTouchState() -> IOSTouchState {
 /// handled, so callers (hitTestImage, updateButtons) never have to remember it themselves.
 ///
 /// macOS mouse coordinates (`InputSystem.shared.mouseX/mouseY`) are AppKit's bottom-left-origin,
-/// y-up; this flips them. iOS touch coordinates (`getIOSTouchState().tapX/tapY`) already match
-/// and are passed through unchanged. Always `.zero` on other platforms (XR screen-space hit
+/// y-up; this flips them. iOS touch coordinates (`getIOSTouchState().touchX/touchY`) already
+/// match and are passed through unchanged -- this is the continuous touch-down position (see
+/// `IOSTouchState.isTouching`), not the old one-frame tap pulse, so it stays valid for the
+/// whole duration of a press/drag. Always `.zero` on other platforms (XR screen-space hit
 /// testing is a no-op there already, via `renderInfo.isXRStereoMode`).
 public func currentScreenPointerPosition() -> simd_float2 {
     #if os(macOS)
@@ -119,7 +121,7 @@ public func currentScreenPointerPosition() -> simd_float2 {
         return simd_float2(input.mouseX, renderInfo.viewPort.y - input.mouseY)
     #elseif os(iOS)
         let touch = getIOSTouchState()
-        return simd_float2(touch.tapX, touch.tapY)
+        return simd_float2(touch.touchX, touch.touchY)
     #else
         return .zero
     #endif
